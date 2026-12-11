@@ -1,0 +1,358 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../models.dart';
+import '../theme.dart';
+import '../widgets/admin_badge.dart';
+import '../widgets/answer_button.dart';
+import '../widgets/scoreboard.dart';
+
+class GameScreen extends StatefulWidget {
+  const GameScreen({
+    super.key,
+    required this.game,
+    required this.players,
+    required this.myUid,
+    required this.isAdmin,
+    required this.onAnswer,
+    required this.onEndGame,
+    required this.onAdminLogin,
+    required this.onSignOut,
+  });
+
+  final Game game;
+  final List<Player> players;
+  final String myUid;
+  final bool isAdmin;
+
+  /// Player: submit a pick. Admin: reveal the correct answer.
+  final Future<void> Function(Answer answer) onAnswer;
+  final Future<void> Function() onEndGame;
+  final VoidCallback onAdminLogin;
+  final VoidCallback onSignOut;
+
+  @override
+  State<GameScreen> createState() => _GameScreenState();
+}
+
+class _GameScreenState extends State<GameScreen> {
+  /// The resolved round whose result is currently being shown, if any.
+  int? _feedbackRound;
+  Timer? _feedbackTimer;
+  bool _busy = false;
+
+  Player? get _me {
+    for (final p in widget.players) {
+      if (p.uid == widget.myUid) return p;
+    }
+    return null;
+  }
+
+  @override
+  void didUpdateWidget(GameScreen old) {
+    super.didUpdateWidget(old);
+    // The admin resolved a round: everyone shows the result at the same time.
+    if (widget.game.round > old.game.round) {
+      final resolved = widget.game.round - 1;
+      if (widget.game.results.containsKey(resolved)) _showFeedback(resolved);
+    }
+  }
+
+  void _showFeedback(int round) {
+    _feedbackTimer?.cancel();
+    setState(() => _feedbackRound = round);
+    _feedbackTimer = Timer(const Duration(milliseconds: 2500), _hideFeedback);
+  }
+
+  void _hideFeedback() {
+    _feedbackTimer?.cancel();
+    if (mounted) setState(() => _feedbackRound = null);
+  }
+
+  @override
+  void dispose() {
+    _feedbackTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _press(Answer answer) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await widget.onAnswer(answer);
+    } catch (e) {
+      showMessage(widget.isAdmin
+          ? 'Could not set the answer: $e'
+          : 'Too late — that round is already over.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _confirmEnd() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('End game?'),
+        content: Text('This ends the game after ${widget.game.roundsPlayed} rounds and '
+            'shows everyone the final leaderboard.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('End Game')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.onEndGame();
+    } catch (e) {
+      showMessage('Could not end the game: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final game = widget.game;
+    final myPick = widget.isAdmin ? null : _me?.answers[game.round];
+
+    final buttons = Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: AnswerButton(
+            label: 'YES',
+            color: AppColors.yes,
+            selected: myPick == Answer.yes,
+            onPressed: _busy ? null : () => _press(Answer.yes),
+          ),
+        ),
+        const SizedBox(width: 20),
+        Expanded(
+          child: AnswerButton(
+            label: 'NO',
+            color: AppColors.no,
+            selected: myPick == Answer.no,
+            onPressed: _busy ? null : () => _press(Answer.no),
+          ),
+        ),
+      ],
+    );
+
+    final scoreboard = Scoreboard(
+      game: game,
+      players: widget.players,
+      myUid: widget.myUid,
+      showAnswered: widget.isAdmin,
+    );
+
+    return Scaffold(
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _TopBar(
+                    game: game,
+                    isAdmin: widget.isAdmin,
+                    playerName: _me?.name,
+                    answeredCount:
+                        widget.players.where((p) => p.answers.containsKey(game.round)).length,
+                    playerCount: widget.players.length,
+                    onEndGame: _confirmEnd,
+                    onAdminLogin: widget.onAdminLogin,
+                    onSignOut: widget.onSignOut,
+                  ),
+                  const SizedBox(height: 20),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, c) => c.maxWidth >= 900
+                          ? Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(child: buttons),
+                                const SizedBox(width: 20),
+                                SizedBox(width: 300, child: scoreboard),
+                              ],
+                            )
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(flex: 3, child: buttons),
+                                const SizedBox(height: 16),
+                                Expanded(flex: 2, child: scoreboard),
+                              ],
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_feedbackRound case final round?)
+              Positioned.fill(
+                child: _FeedbackOverlay(
+                  round: round,
+                  correct: game.results[round]!,
+                  myAnswer: widget.isAdmin ? null : _me?.answers[round],
+                  isAdmin: widget.isAdmin,
+                  correctCount: widget.players
+                      .where((p) => p.answers[round] == game.results[round])
+                      .length,
+                  playerCount: widget.players.length,
+                  onDismiss: _hideFeedback,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TopBar extends StatelessWidget {
+  const _TopBar({
+    required this.game,
+    required this.isAdmin,
+    required this.playerName,
+    required this.answeredCount,
+    required this.playerCount,
+    required this.onEndGame,
+    required this.onAdminLogin,
+    required this.onSignOut,
+  });
+
+  final Game game;
+  final bool isAdmin;
+  final String? playerName;
+  final int answeredCount;
+  final int playerCount;
+  final VoidCallback onEndGame;
+  final VoidCallback onAdminLogin;
+  final VoidCallback onSignOut;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      runSpacing: 8,
+      spacing: 16,
+      children: [
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 16,
+          children: [
+            Text('Round ${game.round}',
+                style: text.displaySmall?.copyWith(fontWeight: FontWeight.w800)),
+            if (isAdmin) const AdminBadge(),
+            if (isAdmin)
+              Text('$answeredCount / $playerCount answered',
+                  style: text.bodyLarge?.copyWith(color: AppColors.muted)),
+          ],
+        ),
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            if (isAdmin)
+              FilledButton.icon(
+                onPressed: onEndGame,
+                icon: const Icon(Icons.flag_rounded),
+                label: const Text('End Game'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.admin,
+                  foregroundColor: Colors.black,
+                ),
+              )
+            else ...[
+              if (playerName != null)
+                Chip(avatar: const Icon(Icons.person, size: 18), label: Text(playerName!)),
+              AdminLoginButton(onPressed: onAdminLogin),
+            ],
+            IconButton(
+              tooltip: isAdmin ? 'Sign out' : 'Leave',
+              onPressed: onSignOut,
+              icon: const Icon(Icons.logout_rounded),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _FeedbackOverlay extends StatelessWidget {
+  const _FeedbackOverlay({
+    required this.round,
+    required this.correct,
+    required this.myAnswer,
+    required this.isAdmin,
+    required this.correctCount,
+    required this.playerCount,
+    required this.onDismiss,
+  });
+
+  final int round;
+  final Answer correct;
+  final Answer? myAnswer;
+  final bool isAdmin;
+  final int correctCount;
+  final int playerCount;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final (Color color, IconData icon, String title) = switch ((isAdmin, myAnswer)) {
+      (true, _) => (
+          correct == Answer.yes ? AppColors.yes : AppColors.no,
+          Icons.campaign_rounded,
+          'Answer: ${correct.label}'
+        ),
+      (false, null) => (AppColors.muted, Icons.hourglass_empty_rounded, 'No answer'),
+      (false, final a?) when a == correct => (AppColors.yes, Icons.check_circle_rounded, 'Correct!'),
+      _ => (AppColors.no, Icons.cancel_rounded, 'Wrong'),
+    };
+    final subtitle = isAdmin
+        ? '$correctCount of $playerCount players got it right'
+        : 'The answer was ${correct.label}';
+
+    return GestureDetector(
+      onTap: onDismiss,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 220),
+        builder: (context, t, child) => Opacity(
+          opacity: t,
+          child: Transform.scale(scale: 0.9 + 0.1 * t, child: child),
+        ),
+        child: Container(
+          color: color.withValues(alpha: 0.92),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.all(24),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('Round $round',
+                    style: const TextStyle(fontSize: 24, color: Colors.white70)),
+                const SizedBox(height: 12),
+                Icon(icon, size: 120, color: Colors.white),
+                const SizedBox(height: 12),
+                Text(title,
+                    style: const TextStyle(
+                        fontSize: 72, fontWeight: FontWeight.w900, color: Colors.white)),
+                const SizedBox(height: 8),
+                Text(subtitle, style: const TextStyle(fontSize: 24, color: Colors.white)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

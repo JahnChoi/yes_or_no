@@ -1,0 +1,396 @@
+import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'models.dart';
+import 'screens/game_screen.dart';
+import 'screens/leaderboard_screen.dart';
+import 'screens/name_entry_screen.dart';
+import 'services/auth_service.dart';
+import 'services/game_service.dart';
+import 'theme.dart';
+import 'widgets/admin_badge.dart';
+
+class YesOrNoApp extends StatelessWidget {
+  const YesOrNoApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'YES or NO',
+      debugShowCheckedModeBanner: false,
+      theme: buildDarkTheme(),
+      darkTheme: buildDarkTheme(),
+      themeMode: ThemeMode.dark,
+      scaffoldMessengerKey: scaffoldMessengerKey,
+      home: AuthGate(auth: AuthService(), games: GameService()),
+    );
+  }
+}
+
+class _Loading extends StatelessWidget {
+  const _Loading();
+
+  @override
+  Widget build(BuildContext context) =>
+      const Scaffold(body: Center(child: CircularProgressIndicator()));
+}
+
+/// Routes to name entry, the admin check, or the game based on who is signed in.
+class AuthGate extends StatelessWidget {
+  const AuthGate({super.key, required this.auth, required this.games});
+
+  final AuthService auth;
+  final GameService games;
+
+  Future<void> _adminLogin() async {
+    try {
+      await auth.signInAsAdmin();
+    } on NotAdminException catch (e) {
+      showMessage('$e Ask the game owner to add you.');
+    } on FirebaseAuthException catch (e) {
+      const cancelled = {'popup-closed-by-user', 'cancelled-popup-request', 'user-cancelled'};
+      if (!cancelled.contains(e.code)) showMessage('Admin login failed: ${e.message ?? e.code}');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<User?>(
+      stream: auth.userChanges,
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) return const _Loading();
+        final user = snap.data;
+        final nameEntry = NameEntryScreen(onJoin: auth.joinAsPlayer, onAdminLogin: _adminLogin);
+
+        if (user == null) return nameEntry;
+
+        if (AuthService.isGoogleUser(user)) {
+          return _AdminGate(
+            key: ValueKey('admin-${user.uid}'),
+            user: user,
+            auth: auth,
+            builder: (isAdmin) => isAdmin
+                ? GameSession(
+                    uid: user.uid,
+                    name: user.displayName ?? 'Admin',
+                    isAdmin: true,
+                    games: games,
+                    onAdminLogin: _adminLogin,
+                    onSignOut: auth.signOut,
+                  )
+                : nameEntry,
+          );
+        }
+
+        return _PlayerGate(
+          key: ValueKey('player-${user.uid}'),
+          uid: user.uid,
+          auth: auth,
+          builder: (name) => name == null
+              ? nameEntry
+              : GameSession(
+                  uid: user.uid,
+                  name: name,
+                  isAdmin: false,
+                  games: games,
+                  onAdminLogin: _adminLogin,
+                  onSignOut: auth.signOut,
+                ),
+        );
+      },
+    );
+  }
+}
+
+class _AdminGate extends StatefulWidget {
+  const _AdminGate({super.key, required this.user, required this.auth, required this.builder});
+
+  final User user;
+  final AuthService auth;
+  final Widget Function(bool isAdmin) builder;
+
+  @override
+  State<_AdminGate> createState() => _AdminGateState();
+}
+
+class _AdminGateState extends State<_AdminGate> {
+  late final Future<bool> _check = widget.auth.isAdmin(widget.user).then((ok) {
+    // A Google account that is not on the allowlist never stays signed in.
+    if (!ok) widget.auth.signOut();
+    return ok;
+  });
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<bool>(
+        future: _check,
+        builder: (context, snap) =>
+            snap.hasData ? widget.builder(snap.data!) : const _Loading(),
+      );
+}
+
+class _PlayerGate extends StatefulWidget {
+  const _PlayerGate({super.key, required this.uid, required this.auth, required this.builder});
+
+  final String uid;
+  final AuthService auth;
+  final Widget Function(String? name) builder;
+
+  @override
+  State<_PlayerGate> createState() => _PlayerGateState();
+}
+
+class _PlayerGateState extends State<_PlayerGate> {
+  late final Stream<String?> _name = widget.auth.nameOf(widget.uid);
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<String?>(
+        stream: _name,
+        builder: (context, snap) => snap.connectionState == ConnectionState.waiting
+            ? const _Loading()
+            : widget.builder(snap.data),
+      );
+}
+
+/// Follows whichever game is current and shows the right screen for it.
+class GameSession extends StatefulWidget {
+  const GameSession({
+    super.key,
+    required this.uid,
+    required this.name,
+    required this.isAdmin,
+    required this.games,
+    required this.onAdminLogin,
+    required this.onSignOut,
+  });
+
+  final String uid;
+  final String name;
+  final bool isAdmin;
+  final GameService games;
+  final VoidCallback onAdminLogin;
+  final VoidCallback onSignOut;
+
+  @override
+  State<GameSession> createState() => _GameSessionState();
+}
+
+class _GameSessionState extends State<GameSession> {
+  late final Stream<String?> _gameId = widget.games.currentGameId();
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<String?>(
+      stream: _gameId,
+      builder: (context, snap) {
+        if (snap.hasError) return _Message(text: 'Could not load the game.\n${snap.error}');
+        if (snap.connectionState == ConnectionState.waiting) return const _Loading();
+        final id = snap.data;
+        if (id == null) {
+          return _NoGameScreen(
+            isAdmin: widget.isAdmin,
+            onStart: widget.games.startGame,
+            onAdminLogin: widget.onAdminLogin,
+            onSignOut: widget.onSignOut,
+          );
+        }
+        return _GameView(
+          key: ValueKey(id),
+          gameId: id,
+          session: widget,
+        );
+      },
+    );
+  }
+}
+
+class _GameView extends StatefulWidget {
+  const _GameView({super.key, required this.gameId, required this.session});
+
+  final String gameId;
+  final GameSession session;
+
+  @override
+  State<_GameView> createState() => _GameViewState();
+}
+
+class _GameViewState extends State<_GameView> {
+  late final StreamSubscription<Game?> _gameSub;
+  late final StreamSubscription<List<Player>> _playersSub;
+  Game? _game;
+  List<Player> _players = const [];
+  bool _loaded = false;
+  bool _joinRequested = false;
+  Object? _error;
+
+  GameSession get s => widget.session;
+  GameService get games => s.games;
+
+  @override
+  void initState() {
+    super.initState();
+    _gameSub = games.game(widget.gameId).listen((game) {
+      setState(() {
+        _game = game;
+        _loaded = true;
+      });
+      if (!s.isAdmin && game != null && game.isActive && !_joinRequested) {
+        _joinRequested = true;
+        games.ensureJoined(widget.gameId, s.uid, s.name).catchError((Object e) {
+          _joinRequested = false;
+          showMessage('Could not join the game: $e');
+        });
+      }
+    }, onError: (Object e) => setState(() => _error = e));
+    _playersSub = games.players(widget.gameId).listen(
+          (players) => setState(() => _players = players),
+          onError: (Object e) => setState(() => _error = e),
+        );
+  }
+
+  @override
+  void dispose() {
+    _gameSub.cancel();
+    _playersSub.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_error != null) return _Message(text: 'Something went wrong.\n$_error');
+    if (!_loaded) return const _Loading();
+    final game = _game;
+    if (game == null) {
+      return _NoGameScreen(
+        isAdmin: s.isAdmin,
+        onStart: games.startGame,
+        onAdminLogin: s.onAdminLogin,
+        onSignOut: s.onSignOut,
+      );
+    }
+
+    if (!game.isActive) {
+      return LeaderboardScreen(
+        game: game,
+        players: _players,
+        myUid: s.uid,
+        isAdmin: s.isAdmin,
+        onNewGame: games.startGame,
+        onSignOut: s.onSignOut,
+      );
+    }
+
+    return GameScreen(
+      game: game,
+      players: _players,
+      myUid: s.uid,
+      isAdmin: s.isAdmin,
+      onAnswer: (answer) => s.isAdmin
+          ? games.revealAnswer(widget.gameId, game.round, answer)
+          : games.submitAnswer(widget.gameId, s.uid, game.round, answer),
+      onEndGame: () => games.endGame(widget.gameId),
+      onAdminLogin: s.onAdminLogin,
+      onSignOut: s.onSignOut,
+    );
+  }
+}
+
+class _NoGameScreen extends StatefulWidget {
+  const _NoGameScreen({
+    required this.isAdmin,
+    required this.onStart,
+    required this.onAdminLogin,
+    required this.onSignOut,
+  });
+
+  final bool isAdmin;
+  final Future<void> Function() onStart;
+  final VoidCallback onAdminLogin;
+  final VoidCallback onSignOut;
+
+  @override
+  State<_NoGameScreen> createState() => _NoGameScreenState();
+}
+
+class _NoGameScreenState extends State<_NoGameScreen> {
+  bool _busy = false;
+
+  Future<void> _start() async {
+    setState(() => _busy = true);
+    try {
+      await widget.onStart();
+    } catch (e) {
+      showMessage('Could not start the game: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Scaffold(
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.isAdmin) ...[
+                    const AdminBadge(),
+                    const SizedBox(height: 24),
+                    SizedBox(
+                      height: 56,
+                      child: FilledButton.icon(
+                        onPressed: _busy ? null : _start,
+                        icon: const Icon(Icons.play_arrow_rounded),
+                        label: const Text('Start Game', style: TextStyle(fontSize: 20)),
+                      ),
+                    ),
+                  ] else ...[
+                    const CircularProgressIndicator(),
+                    const SizedBox(height: 24),
+                    Text('Waiting for the admin to start a game…', style: text.titleMedium),
+                  ],
+                ],
+              ),
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: IconButton(
+                tooltip: widget.isAdmin ? 'Sign out' : 'Leave',
+                onPressed: widget.onSignOut,
+                icon: const Icon(Icons.logout_rounded),
+              ),
+            ),
+            if (!widget.isAdmin)
+              Positioned(
+                right: 8,
+                bottom: 8,
+                child: AdminLoginButton(onPressed: widget.onAdminLogin),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Message extends StatelessWidget {
+  const _Message({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(text, textAlign: TextAlign.center),
+          ),
+        ),
+      );
+}

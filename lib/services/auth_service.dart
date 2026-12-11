@@ -1,0 +1,65 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+class NotAdminException implements Exception {
+  const NotAdminException(this.email);
+  final String? email;
+
+  @override
+  String toString() => '${email ?? 'This account'} is not an admin.';
+}
+
+class AuthService {
+  AuthService({FirebaseAuth? auth, FirebaseFirestore? db})
+      : _auth = auth ?? FirebaseAuth.instance,
+        _db = db ?? FirebaseFirestore.instance;
+
+  final FirebaseAuth _auth;
+  final FirebaseFirestore _db;
+
+  Stream<User?> get userChanges => _auth.authStateChanges();
+  User? get currentUser => _auth.currentUser;
+
+  static bool isGoogleUser(User user) =>
+      !user.isAnonymous && user.providerData.any((p) => p.providerId == 'google.com');
+
+  DocumentReference<Map<String, dynamic>> _userDoc(String uid) =>
+      _db.collection('users').doc(uid);
+
+  /// The saved display name for an anonymous player, or null if not set yet.
+  Stream<String?> nameOf(String uid) =>
+      _userDoc(uid).snapshots().map((s) => s.data()?['name'] as String?);
+
+  /// Signs in anonymously (if needed) and saves the player's name.
+  Future<void> joinAsPlayer(String name) async {
+    var user = _auth.currentUser;
+    if (user == null || !user.isAnonymous) {
+      user = (await _auth.signInAnonymously()).user!;
+    }
+    await _userDoc(user.uid).set({'name': name.trim()});
+  }
+
+  /// Google sign-in, then verifies the account is on the `admins` allowlist.
+  /// Throws [NotAdminException] (and signs out) when it is not.
+  Future<void> signInAsAdmin() async {
+    final cred = await _auth.signInWithPopup(GoogleAuthProvider());
+    if (!await isAdmin(cred.user!)) {
+      final email = cred.user?.email;
+      await _auth.signOut();
+      throw NotAdminException(email);
+    }
+  }
+
+  Future<bool> isAdmin(User user) async {
+    final email = user.email;
+    if (!isGoogleUser(user) || email == null || !user.emailVerified) return false;
+    try {
+      final doc = await _db.collection('admins').doc(email).get();
+      return doc.exists;
+    } on FirebaseException {
+      return false;
+    }
+  }
+
+  Future<void> signOut() => _auth.signOut();
+}

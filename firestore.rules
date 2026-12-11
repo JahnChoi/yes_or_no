@@ -1,0 +1,88 @@
+rules_version = '2';
+
+// Data model
+//   admins/{email}                    allowlist; a doc existing = that Google account is an admin
+//   users/{uid}                       { name }  a player's display name (persists across games)
+//   meta/state                        { currentGameId }
+//   games/{gameId}                    { round, status: 'active'|'ended', results: { '<round>': 'yes'|'no' }, ... }
+//   games/{gameId}/players/{uid}      { name, answers: { '<round>': 'yes'|'no' }, joinedAt }
+//
+// Scores are never stored: a player's score is the number of rounds where
+// answers[round] == results[round]. Players may only write an answer for the
+// game's current round, so once the admin reveals (round + 1) the answer is locked.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/admins/$(request.auth.token.email));
+    }
+
+    function validName(name) {
+      return name is string && name.size() >= 1 && name.size() <= 24;
+    }
+
+    match /admins/{email} {
+      allow get: if signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == email;
+      allow list, write: if false;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name'])
+        && validName(request.resource.data.name);
+      allow delete: if false;
+    }
+
+    match /meta/{doc} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /games/{gameId} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+
+      function game() {
+        return get(/databases/$(database)/documents/games/$(gameId)).data;
+      }
+
+      match /players/{uid} {
+        allow read: if signedIn();
+
+        allow create: if signedIn()
+          && request.auth.uid == uid
+          && game().status == 'active'
+          && request.resource.data.keys().hasOnly(['name', 'answers', 'joinedAt'])
+          && validName(request.resource.data.name)
+          && request.resource.data.answers == {}
+          && request.resource.data.joinedAt == request.time;
+
+        allow update: if signedIn()
+          && request.auth.uid == uid
+          && game().status == 'active'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'answers'])
+          && validName(request.resource.data.name)
+          && request.resource.data.answers.diff(resource.data.answers).affectedKeys()
+               .hasOnly([string(game().round)])
+          && (
+            !(string(game().round) in request.resource.data.answers)
+            || request.resource.data.answers[string(game().round)] in ['yes', 'no']
+          );
+
+        allow delete: if isAdmin();
+      }
+    }
+  }
+}
