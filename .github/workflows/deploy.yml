@@ -28,7 +28,10 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
-      - run: flutter build web --release --base-href /${{ github.event.repository.name }}/
+      # BUILD stamps this deploy onto the sound URLs, and stamp_build.py onto
+      # the app's code, so Cloudflare and browsers can't serve stale files.
+      - run: flutter build web --release --base-href /${{ github.event.repository.name }}/ --dart-define=BUILD=${GITHUB_SHA::12}
+      - run: python3 tool/stamp_build.py build/web ${GITHUB_SHA::12}
 
       - uses: actions/upload-pages-artifact@v3
         with:

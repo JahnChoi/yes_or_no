@@ -38,6 +38,10 @@ const _fadesOut = {
   GameSound.roundLoss: (end: 2.75, fade: 1.0),
 };
 const _musicLevel = 0.35;
+
+/// This deploy's version (--dart-define=BUILD=...), added to the sound URLs
+/// so a new deploy's sounds aren't served from a stale cache.
+const _build = String.fromEnvironment('BUILD');
 const _musicKey = 'yes_or_no.musicVolume';
 const _effectsKey = 'yes_or_no.effectsVolume';
 
@@ -54,7 +58,7 @@ class _Voice {
   _Voice(String file, this.level, {bool loop = false})
     : el = web.HTMLAudioElement()
         // Relative URLs resolve against the page's <base href>, /yes_or_no/.
-        ..src = 'sounds/$file'
+        ..src = _build.isEmpty ? 'sounds/$file' : 'sounds/$file?v=$_build'
         ..preload = 'auto'
         ..loop = loop;
 
