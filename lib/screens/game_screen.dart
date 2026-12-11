@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
+import '../services/game_history.dart';
 import '../services/sounds/sounds.dart';
 import '../theme.dart';
 import '../widgets/admin_badge.dart';
@@ -251,6 +252,8 @@ class _GameScreenState extends State<GameScreen> {
     if (ok != true) return;
     try {
       await widget.onEndGame();
+    } on ResultsNotSaved catch (e) {
+      showMessage('$e');
     } catch (e) {
       showMessage('Could not end the game: $e');
     }

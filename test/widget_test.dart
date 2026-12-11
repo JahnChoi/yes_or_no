@@ -5,6 +5,7 @@ import 'package:yes_or_no/screens/game_screen.dart';
 import 'package:yes_or_no/screens/leaderboard_screen.dart';
 import 'package:yes_or_no/screens/name_entry_screen.dart';
 import 'package:yes_or_no/screens/waiting_screen.dart';
+import 'package:yes_or_no/services/game_history.dart';
 import 'package:yes_or_no/services/sounds/sounds.dart';
 import 'package:yes_or_no/theme.dart';
 import 'package:yes_or_no/widgets/confetti_rain.dart';
@@ -59,6 +60,7 @@ GameScreen _gameScreen({
   bool isAdmin = false,
   Future<void> Function(Answer, AnswerTiming?)? onAnswer,
   Future<void> Function()? onBeginRound,
+  Future<void> Function()? onEndGame,
   SoundPlayer? sounds,
   Key? key,
 }) =>
@@ -69,7 +71,7 @@ GameScreen _gameScreen({
       myUid: myUid,
       isAdmin: isAdmin,
       onAnswer: onAnswer ?? (_, _) async {},
-      onEndGame: () async {},
+      onEndGame: onEndGame ?? () async {},
       onAdminLogin: () {},
       onSignOut: () {},
       onBeginRound: onBeginRound,
@@ -706,6 +708,38 @@ void main() {
       expect(find.byTooltip('Music and sound volume'), findsNothing);
       expect(find.byTooltip('Leave'), findsOneWidget);
     });
+  });
+
+  testWidgets('ending a game says so when only saving the results failed', (tester) async {
+    _desktop(tester);
+    const game = Game(id: 'g', round: 3, isActive: true, results: {1: Answer.yes, 2: Answer.no});
+    for (final (error, message) in [
+      (ResultsNotSaved('permission-denied'),
+          'The game ended, but its results could not be saved: permission-denied'),
+      ('offline', 'Could not end the game: offline'),
+    ]) {
+      var calls = 0;
+      await tester.pumpWidget(_wrap(_gameScreen(
+        key: ValueKey(message),
+        game: game,
+        players: const [],
+        myUid: 'admin',
+        isAdmin: true,
+        onEndGame: () async {
+          calls++;
+          throw error;
+        },
+      )));
+      await tester.tap(find.text('End Game'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+          find.descendant(of: find.byType(AlertDialog), matching: find.text('End Game')));
+      await tester.pumpAndSettle();
+      expect(calls, 1);
+      expect(find.text(message), findsOneWidget);
+      await tester.pumpWidget(Container());
+      await tester.pumpAndSettle();
+    }
   });
 }
 

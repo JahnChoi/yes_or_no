@@ -184,3 +184,25 @@ test('answers lock once the admin reveals the round', async () => {
   await assertFails(updateDoc(doc(player(), 'games/g1/players', 'p1'), answer(2, 'no', 900, 0)));
   await assertSucceeds(updateDoc(doc(player(), 'games/g1/players', 'p1'), answer(3, 'no', 900, 0)));
 });
+
+test('game history: anyone signed in reads it; only admins write it', async () => {
+  const record = { gameId: 'g1', rounds: 3, winners: [] };
+  const result = { gameId: 'g1', uid: 'p1', name: 'Ann', correct: 2 };
+  await assertSucceeds(setDoc(doc(admin(), 'gameResults/g1'), record));
+  await assertSucceeds(setDoc(doc(admin(), 'playerResults/g1_p1'), result));
+  await assertSucceeds(getDoc(doc(player(), 'gameResults/g1')));
+  await assertSucceeds(getDoc(doc(player('p2'), 'playerResults/g1_p1')));
+
+  // Players can't write or rewrite history, even their own results.
+  await assertFails(setDoc(doc(player(), 'playerResults/g1_p1'), { ...result, correct: 3 }));
+  await assertFails(setDoc(doc(player(), 'playerResults/g2_p1'), result));
+  await assertFails(updateDoc(doc(player(), 'playerResults/g1_p1'), { correct: 3 }));
+  await assertFails(deleteDoc(doc(player(), 'playerResults/g1_p1')));
+  await assertFails(setDoc(doc(player(), 'gameResults/g1'), record));
+  await assertFails(setDoc(doc(stranger(), 'gameResults/g9'), record));
+
+  // Signed-out visitors can't read it.
+  const anon = env.unauthenticatedContext().firestore();
+  await assertFails(getDoc(doc(anon, 'gameResults/g1')));
+  await assertFails(getDoc(doc(anon, 'playerResults/g1_p1')));
+});

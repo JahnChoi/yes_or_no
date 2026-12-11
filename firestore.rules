@@ -6,6 +6,8 @@ rules_version = '2';
 //   meta/state                        { currentGameId }
 //   games/{gameId}                    { round, status: 'active'|'ended', results: { '<round>': 'yes'|'no' }, ... }
 //   games/{gameId}/players/{uid}      { name, answers: { '<round>': 'yes'|'no' }, joinedAt }
+//   gameResults/{gameId}              history: one per finished game (lib/services/game_history.dart)
+//   playerResults/{gameId}_{uid}      history: one per player per finished game
 //
 // Scores are never stored: a player's score is the number of rounds where
 // answers[round] == results[round]. Players may only write an answer for the
@@ -48,6 +50,18 @@ service cloud.firestore {
     }
 
     match /meta/{doc} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // History of finished games for a cumulative leaderboard, saved by the
+    // admin's app when a game ends. Anyone signed in may read it.
+    match /gameResults/{gameId} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /playerResults/{resultId} {
       allow read: if signedIn();
       allow write: if isAdmin();
     }

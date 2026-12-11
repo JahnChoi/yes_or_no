@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models.dart';
+import 'game_history.dart';
 
 class GameService {
   GameService({FirebaseFirestore? db}) : _db = db ?? FirebaseFirestore.instance;
@@ -149,8 +150,57 @@ class GameService {
     });
   }
 
-  Future<void> endGame(String gameId) => _games.doc(gameId).update({
-        'status': 'ended',
-        'endedAt': FieldValue.serverTimestamp(),
-      });
+  /// Ends the game, then saves its results to the history. The game ends even
+  /// if saving fails (that throws [ResultsNotSaved]).
+  Future<void> endGame(String gameId) async {
+    await _games.doc(gameId).update({
+      'status': 'ended',
+      'endedAt': FieldValue.serverTimestamp(),
+    });
+    try {
+      await saveGameResults(gameId);
+    } catch (e) {
+      throw ResultsNotSaved(e);
+    }
+  }
+
+  /// Writes the game's `gameResults` record and a `playerResults` record for
+  /// each player in it (see game_history.dart), scored as on the final
+  /// leaderboard. Safe to run again: it overwrites the same documents.
+  Future<void> saveGameResults(String gameId) async {
+    final snap = await _games.doc(gameId).get();
+    if (!snap.exists) return;
+    final game = Game.fromDoc(snap);
+    final players = (await _players(gameId).get()).docs.map(Player.fromDoc).toList();
+    final standings = standingsFor(game, players);
+    final startedAt = snap.data()?['startedAt'];
+    final endedAt = snap.data()?['endedAt'];
+    final savedAt = FieldValue.serverTimestamp();
+
+    final writes = <(DocumentReference<Map<String, dynamic>>, Map<String, dynamic>)>[
+      (
+        _db.collection('gameResults').doc(gameId),
+        {
+          ...gameRecord(game, standings, startedAt: startedAt, endedAt: endedAt),
+          'savedAt': savedAt,
+        },
+      ),
+      for (final s in standings)
+        (
+          _db.collection('playerResults').doc('${gameId}_${s.player.uid}'),
+          {
+            ...playerRecord(game, s, standings, startedAt: startedAt, endedAt: endedAt),
+            'savedAt': savedAt,
+          },
+        ),
+    ];
+    // A batch holds at most 500 writes.
+    for (var i = 0; i < writes.length; i += 450) {
+      final batch = _db.batch();
+      for (final (ref, data) in writes.skip(i).take(450)) {
+        batch.set(ref, data);
+      }
+      await batch.commit();
+    }
+  }
 }

@@ -26,6 +26,10 @@ Scores are not stored; each is the count of rounds where a player's answer match
 | `meta/state` | `{ currentGameId, beginEachRound }` |
 | `games/{id}` | `{ round, status, roundStarted, results: { "<round>": "yes" \| "no" } }` |
 | `games/{id}/players/{uid}` | `{ name, answers: { "<round>": "yes" \| "no" }, times: { "<round>": ms }, changes: { "<round>": n }, joinedAt, joinedRound }` |
+| `gameResults/{gameId}` | History, one per finished game: `{ gameId, startedAt, endedAt, savedAt, rounds, results, playerCount, winners: [{ uid, name }], standings: [{ uid, name, rank, correct, unanswered, avgMs }] }` |
+| `playerResults/{gameId}_{uid}` | History, one per player per finished game: `{ gameId, uid, name, nameKey, startedAt, endedAt, savedAt, rank, playerCount, won, sharedWin, gameRounds, rounds, joinedRound, correct, wrong, unanswered, totalMs, timedRounds, avgMs, changes, answers, times, roundChanges }` |
+
+**Game history (for a cumulative leaderboard).** When the admin ends a game, the admin's app saves `gameResults` and `playerResults` ([`lib/services/game_history.dart`](lib/services/game_history.dart)), scored exactly like the final leaderboard. These records stay put: leaving or starting a new game doesn't touch them. Only admins can write them, and anyone signed in can read them. For cumulative stats, sum `correct`, `rounds`, `won`, and so on across a player's `playerResults`. For an overall average time, use `sum(totalMs) / sum(timedRounds)`. A player's `uid` changes if they leave and rejoin, so group by `nameKey` (the name trimmed and lower-cased) to follow one person across games. Players who leave or are removed before the game ends aren't in its results, matching the final leaderboard.
 
 Security rules live in [`firestore.rules`](firestore.rules). Players can only answer the game's current round, and only once it has begun, so answers lock the moment the admin reveals. Times must be whole milliseconds (0–1 h), and the change counter must start at 0 and go up by exactly 1 per switch. Times come from the player's browser, so a determined player could fake theirs.
 
