@@ -2,7 +2,7 @@
 
 A real-time party game: everyone guesses YES or NO, the admin's pick is the right answer.
 
-**Play:** https://jahnchoi.github.io/yes_or_no/
+**Play:** https://jahnchoi.com/yes_or_no/
 
 ## How it works
 
