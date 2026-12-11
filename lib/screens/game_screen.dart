@@ -158,8 +158,17 @@ class _GameScreenState extends State<GameScreen> {
       final resolved = widget.game.round - 1;
       if (widget.game.results.containsKey(resolved)) {
         _showFeedback(resolved);
-        // The audience gasps as players see the answer.
-        if (!widget.isAdmin) widget.sounds?.play(GameSound.gasp);
+        // The crowd cheers a right answer and gasps at a wrong one; players
+        // who didn't answer (and the admin) hear neither.
+        if (!widget.isAdmin) {
+          if (_me?.answers[resolved] case final mine?) {
+            widget.sounds?.play(
+              mine == widget.game.results[resolved]
+                  ? GameSound.roundWin
+                  : GameSound.roundLoss,
+            );
+          }
+        }
       }
     }
     _syncClock();

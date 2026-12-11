@@ -484,7 +484,9 @@ void main() {
       await show(const [a0, b0], game: const Game(
           id: 'g', round: 3, isActive: true, results: {1: Answer.yes, 2: Answer.no}));
       await tester.pump(const Duration(seconds: 3));
-      expect(fake.played.where((s) => s != GameSound.gasp), hasLength(2));
+      expect(
+          fake.played.where((s) => s == GameSound.answered || s == GameSound.changed),
+          hasLength(2));
     });
 
     testWidgets('music loops while a round is open and stops when it ends', (tester) async {
@@ -523,34 +525,43 @@ void main() {
       expect(fake.music.last, 'stop');
     });
 
-    testWidgets('players hear the audience gasp when an answer is revealed; the admin does not',
+    testWidgets('at the reveal, right answers hear the cheer and wrong ones the gasp',
         (tester) async {
       _desktop(tester);
       const revealed = Game(id: 'g', round: 3, isActive: true,
           results: {1: Answer.yes, 2: Answer.no});
-      for (final admin in [false, true]) {
+      const roundSounds = {GameSound.roundWin, GameSound.roundLoss};
+      // Round 2's answer is NO.
+      final cases = <String, (Answer?, bool, List<GameSound>)>{
+        'right': (Answer.no, false, [GameSound.roundWin]),
+        'wrong': (Answer.yes, false, [GameSound.roundLoss]),
+        'no answer': (null, false, []),
+        'admin': (null, true, []),
+      };
+      for (final MapEntry(key: name, value: (pick, admin, expected)) in cases.entries) {
         final fake = _FakeSounds();
+        final me = Player(uid: 'a', name: 'Ann', answers: {1: Answer.yes, 2: ?pick});
         Future<void> show(Game game) => tester.pumpWidget(_wrap(_gameScreen(
-            key: ValueKey('s$admin'), game: game, players: const [a0], myUid: 'a',
+            key: ValueKey(name), game: game, players: [me], myUid: 'a',
             isAdmin: admin, sounds: fake)));
         await show(open);
-        await show(open); // updates within the round: no gasp
+        await show(open); // updates within the round: no round sound
         await show(revealed);
         await tester.pump(const Duration(seconds: 3));
-        expect(fake.played.where((s) => s == GameSound.gasp), hasLength(admin ? 0 : 1),
-            reason: admin ? 'admin' : 'player');
+        expect(fake.played.where(roundSounds.contains), expected, reason: name);
         await tester.pumpWidget(Container());
       }
 
-      // Ending the game without revealing the round: no gasp.
+      // Ending the game without revealing the round: no round sound.
       final fake = _FakeSounds();
+      const me = Player(uid: 'a', name: 'Ann', answers: {1: Answer.yes, 2: Answer.yes});
       await tester.pumpWidget(_wrap(_gameScreen(
-          key: const ValueKey('end'), game: open, players: const [a0], myUid: 'a', sounds: fake)));
+          key: const ValueKey('end'), game: open, players: const [me], myUid: 'a', sounds: fake)));
       await tester.pumpWidget(_wrap(_gameScreen(
           key: const ValueKey('end'),
           game: const Game(id: 'g', round: 2, isActive: false, results: {1: Answer.yes}),
-          players: const [a0], myUid: 'a', sounds: fake)));
-      expect(fake.played, isNot(contains(GameSound.gasp)));
+          players: const [me], myUid: 'a', sounds: fake)));
+      expect(fake.played.where(roundSounds.contains), isEmpty);
       expect(fake.music.last, 'stop');
     });
 

@@ -4,7 +4,8 @@ import 'sounds_stub.dart'
     if (dart.library.js_interop) 'sounds_web.dart'
     as platform;
 
-/// Short sound effects in `web/sounds/` (made by `tool/make_sounds.py`).
+/// Short sound effects in `web/sounds/` (the .wav ones are made by
+/// `tool/make_sounds.py`).
 enum GameSound {
   /// The winner, when the leaderboard appears.
   victory,
@@ -18,8 +19,13 @@ enum GameSound {
   /// Any player switches their answer mid-round (everyone hears it).
   changed,
 
-  /// The audience gasps as the answer is revealed (players hear it).
-  gasp,
+  /// The crowd cheers for a player who got the revealed round right
+  /// (`round_win.mp3`, faded out at the end).
+  roundWin,
+
+  /// The crowd gasps for a player who got the revealed round wrong
+  /// (`round_loss.mp3`, faded out at the end).
+  roundLoss,
 }
 
 /// Plays the game's sound effects and the looping round music, all scaled by

@@ -16,7 +16,25 @@ const _level = {
   GameSound.defeat: 0.8,
   GameSound.answered: 0.6,
   GameSound.changed: 0.6,
-  GameSound.gasp: 0.7,
+  GameSound.roundWin: 0.7,
+  GameSound.roundLoss: 0.7,
+};
+
+const _file = {
+  GameSound.victory: 'victory.wav',
+  GameSound.defeat: 'defeat.wav',
+  GameSound.answered: 'answered.wav',
+  GameSound.changed: 'changed.wav',
+  GameSound.roundWin: 'round_win.mp3',
+  GameSound.roundLoss: 'round_loss.mp3',
+};
+
+/// Clips that fade to silence at their end: [end] is where the sound itself
+/// ends (in seconds; null for the end of the file), [fade] how long the fade
+/// before it lasts. round_loss.mp3 is silent after 2.75 s, so it stops there.
+const _fadesOut = {
+  GameSound.roundWin: (end: null, fade: 1.5),
+  GameSound.roundLoss: (end: 2.75, fade: 1.0),
 };
 const _musicLevel = 0.35;
 const _storageKey = 'yes_or_no.volume';
@@ -34,7 +52,7 @@ class _WebSoundPlayer implements SoundPlayer {
   final _audio = {
     for (final s in GameSound.values)
       s: web.HTMLAudioElement()
-        ..src = 'sounds/${s.name}.wav'
+        ..src = 'sounds/${_file[s]}'
         ..preload = 'auto',
   };
   final _music = web.HTMLAudioElement()
@@ -49,12 +67,15 @@ class _WebSoundPlayer implements SoundPlayer {
   /// Running while the music fades out; it owns the music's volume until done.
   Timer? _fade;
 
+  /// Running while a [_fadesOut] clip plays; each owns its clip's volume.
+  final _clipFades = <GameSound, Timer>{};
+
   Iterable<web.HTMLAudioElement> get _all => [..._audio.values, _music];
 
   void _applyVolume() {
     final v = _volume.value;
     for (final e in _audio.entries) {
-      e.value.volume = _level[e.key]! * v;
+      if (!_clipFades.containsKey(e.key)) e.value.volume = _level[e.key]! * v;
     }
     if (_fade == null) _music.volume = _musicLevel * v;
   }
@@ -108,7 +129,42 @@ class _WebSoundPlayer implements SoundPlayer {
   @override
   void play(GameSound sound) {
     if (_volume.value == 0) return;
-    _start(_audio[sound]!);
+    final a = _audio[sound]!;
+    _clipFades.remove(sound)?.cancel();
+    a.volume = _level[sound]! * _volume.value;
+    _start(a);
+    if (_fadesOut[sound] case final shape?) {
+      _fadeEnd(sound, a, shape.end, shape.fade);
+    }
+  }
+
+  /// Eases [a] down to silence over the [fadeS] seconds before [endS] (or the
+  /// end of the file), then stops it there.
+  void _fadeEnd(
+    GameSound sound,
+    web.HTMLAudioElement a,
+    double? endS,
+    double fadeS,
+  ) {
+    _clipFades[sound] = Timer.periodic(const Duration(milliseconds: 50), (t) {
+      final full = _level[sound]! * _volume.value;
+      // duration is NaN until the file's metadata has loaded.
+      final end = endS == null ? a.duration : math.min(endS, a.duration);
+      final remaining = end - a.currentTime;
+      if (a.paused || a.ended || remaining <= 0) {
+        t.cancel();
+        _clipFades.remove(sound);
+        a.pause();
+        a.volume = full; // ready for next time
+        return;
+      }
+      if (remaining.isNaN || remaining >= fadeS) {
+        a.volume = full; // also follows the slider before the fade starts
+        return;
+      }
+      // Equal-power curve, like the music fade.
+      a.volume = full * math.sin(math.max(0, remaining) / fadeS * math.pi / 2);
+    });
   }
 
   @override
