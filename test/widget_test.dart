@@ -5,6 +5,7 @@ import 'package:yes_or_no/screens/game_screen.dart';
 import 'package:yes_or_no/screens/leaderboard_screen.dart';
 import 'package:yes_or_no/screens/name_entry_screen.dart';
 import 'package:yes_or_no/theme.dart';
+import 'package:yes_or_no/widgets/confetti_rain.dart';
 
 Widget _wrap(Widget child) => MaterialApp(
       theme: buildDarkTheme(),
@@ -293,5 +294,86 @@ void main() {
     expect(find.text('2.010 s'), findsOneWidget);
     expect(find.text('2 answer changes'), findsOneWidget);
     expect(find.text('— unanswered'), findsOneWidget);
+  });
+
+  group('winner celebration', () {
+    const ended = Game(id: 'g', round: 3, isActive: false, results: {1: Answer.yes, 2: Answer.no});
+    const players = [
+      Player(uid: 'win', name: 'Sam', answers: {1: Answer.yes, 2: Answer.no}, times: {1: 900, 2: 900}),
+      Player(uid: 'lose', name: 'Alex', answers: {1: Answer.no, 2: Answer.no}, times: {1: 500, 2: 500}),
+    ];
+
+    Widget board({required String me, bool admin = false, List<Player> list = players}) =>
+        _wrap(LeaderboardScreen(
+          key: const ValueKey('board'),
+          game: ended,
+          players: list,
+          myUid: me,
+          isAdmin: admin,
+          onNewGame: () async {},
+          onSignOut: () {},
+        ));
+
+    testWidgets('winner gets confetti and congratulations; it rains then stops', (tester) async {
+      _desktop(tester);
+      await tester.pumpWidget(board(me: 'win'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Congratulations, Sam!'), findsOneWidget);
+      expect(find.text('You won the game with 2 of 2 correct.'), findsOneWidget);
+      expect(find.byType(ConfettiRain), findsOneWidget);
+      // The shower ends on its own and the leaderboard stays usable.
+      await tester.pumpAndSettle();
+      expect(find.text('Congratulations, Sam!'), findsOneWidget);
+    });
+
+    testWidgets('other players and the admin get no celebration', (tester) async {
+      _desktop(tester);
+      await tester.pumpWidget(board(me: 'lose'));
+      expect(find.textContaining('Congratulations'), findsNothing);
+      expect(find.byType(ConfettiRain), findsNothing);
+
+      await tester.pumpWidget(board(me: 'admin', admin: true));
+      expect(find.textContaining('Congratulations'), findsNothing);
+      expect(find.byType(ConfettiRain), findsNothing);
+    });
+
+    testWidgets('a tie for first says so', (tester) async {
+      _desktop(tester);
+      await tester.pumpWidget(board(me: 'win', list: const [
+        Player(uid: 'win', name: 'Sam', answers: {1: Answer.yes}, times: {1: 800}),
+        Player(uid: 'b', name: 'Bo', answers: {1: Answer.yes}, times: {1: 800}),
+      ]));
+      await tester.pumpAndSettle();
+      expect(find.text('You tied for first with 1 of 2 correct.'), findsOneWidget);
+    });
+
+    testWidgets('celebrates when the player list arrives after the board opens', (tester) async {
+      _desktop(tester);
+      await tester.pumpWidget(board(me: 'win', list: const []));
+      expect(find.byType(ConfettiRain), findsNothing);
+      await tester.pumpWidget(board(me: 'win'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(ConfettiRain), findsOneWidget);
+      expect(find.text('Congratulations, Sam!'), findsOneWidget);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('no confetti when the device asks for reduced motion', (tester) async {
+      _desktop(tester);
+      await tester.pumpWidget(MediaQuery(
+        data: const MediaQueryData(disableAnimations: true),
+        child: board(me: 'win'),
+      ));
+      expect(find.text('Congratulations, Sam!'), findsOneWidget);
+      expect(find.byType(ConfettiRain), findsNothing);
+    });
+
+    testWidgets('a nobody-scored game has no winner', (tester) async {
+      _desktop(tester);
+      await tester.pumpWidget(board(me: 'win', list: const [
+        Player(uid: 'win', name: 'Sam', answers: {1: Answer.no}),
+      ]));
+      expect(find.textContaining('Congratulations'), findsNothing);
+    });
   });
 }

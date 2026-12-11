@@ -4,6 +4,7 @@ import '../models.dart';
 import '../theme.dart';
 import '../widgets/admin_badge.dart';
 import '../widgets/begin_mode_switch.dart';
+import '../widgets/confetti_rain.dart';
 import '../widgets/remove_player_button.dart';
 
 class LeaderboardScreen extends StatefulWidget {
@@ -41,6 +42,35 @@ class LeaderboardScreen extends StatefulWidget {
 class _LeaderboardScreenState extends State<LeaderboardScreen> {
   bool _busy = false;
 
+  /// Set once this player is found to have won; the confetti plays once per
+  /// leaderboard (players can arrive a moment after the game ends, so this
+  /// is checked again on every update).
+  bool _celebrate = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _celebrate = _myWin(standingsFor(widget.game, widget.players)) != null;
+  }
+
+  @override
+  void didUpdateWidget(LeaderboardScreen old) {
+    super.didUpdateWidget(old);
+    if (!_celebrate && _myWin(standingsFor(widget.game, widget.players)) != null) {
+      _celebrate = true;
+    }
+  }
+
+  /// This player's standing if they finished first with at least one correct
+  /// answer (the admin never wins).
+  Standing? _myWin(List<Standing> standings) {
+    if (widget.isAdmin) return null;
+    for (final s in standings) {
+      if (s.player.uid == widget.myUid && s.rank == 1 && s.score > 0) return s;
+    }
+    return null;
+  }
+
   static const _medals = [Color(0xFFFFD54F), Color(0xFFCFD8DC), Color(0xFFD7965B)];
 
   Future<void> _newGame() async {
@@ -58,6 +88,9 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final standings = standingsFor(widget.game, widget.players);
+    final win = _myWin(standings);
+    final tied = win != null && standings.where((s) => s.rank == 1).length > 1;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
     return Scaffold(
       body: SafeArea(
@@ -82,6 +115,16 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                         textAlign: TextAlign.center,
                         style: text.titleLarge?.copyWith(color: AppColors.muted),
                       ),
+                      if (win != null) ...[
+                        const SizedBox(height: 16),
+                        _WinnerBanner(
+                          name: win.player.name,
+                          score: win.score,
+                          rounds: widget.game.roundsPlayed,
+                          tied: tied,
+                          animate: !reduceMotion,
+                        ),
+                      ],
                       const SizedBox(height: 24),
                       Expanded(
                         child: Card(
@@ -193,6 +236,8 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                 icon: const Icon(Icons.logout_rounded),
               ),
             ),
+            if (_celebrate && !reduceMotion)
+              const Positioned.fill(child: ConfettiRain()),
           ],
         ),
       ),
@@ -247,6 +292,70 @@ class _RoundRow extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// "You won" card shown to the winner above the leaderboard.
+class _WinnerBanner extends StatelessWidget {
+  const _WinnerBanner({
+    required this.name,
+    required this.score,
+    required this.rounds,
+    required this.tied,
+    required this.animate,
+  });
+
+  final String name;
+  final int score;
+  final int rounds;
+  final bool tied;
+  final bool animate;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final card = Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: AppColors.admin, width: 2),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: Row(
+          children: [
+            const Icon(Icons.emoji_events_rounded, color: AppColors.admin, size: 44),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Congratulations, $name!',
+                      style: text.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 2),
+                  Text(
+                    tied
+                        ? 'You tied for first with $score of $rounds correct.'
+                        : 'You won the game with $score of $rounds correct.',
+                    style: text.bodyLarge?.copyWith(color: AppColors.muted),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!animate) return card;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 700),
+      curve: Curves.elasticOut,
+      builder: (context, t, child) => Opacity(
+        opacity: t.clamp(0.0, 1.0),
+        child: Transform.scale(scale: 0.6 + 0.4 * t, child: child),
+      ),
+      child: card,
     );
   }
 }

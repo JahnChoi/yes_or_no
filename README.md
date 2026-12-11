@@ -12,7 +12,7 @@ A real-time party game: everyone guesses YES or NO, the admin's pick is the righ
 - **Remove player** (admin only, person icon on each scoreboard/leaderboard row) clears out players who closed their tab without leaving; if their tab is still open they're sent back to name entry. A player who switches to admin is removed from the game automatically.
 - **Begin each round** (admin switch, on the game screen and before a game): when on, every round waits until the admin clicks **Begin Round N**; players see *Waiting for the admin to begin…* and can't answer yet. Flipping it mid-game takes effect from the next round.
 - **Answer timing:** each player's time to answer is measured on their own device, from the moment the round becomes clickable on their screen to their latest pick, to the millisecond. Changing a pick counts as an **answer change** and resets the time to the new pick.
-- **End Game** (admin only) sends everyone to the final leaderboard with the total rounds played. The admin can start a new game from there; players rejoin automatically.
+- **End Game** (admin only) sends everyone to the final leaderboard with the total rounds played. The winner (first place with at least one correct answer; ties included) gets a confetti shower and a congratulations card. Devices set to reduce motion get the card without the confetti. The admin can start a new game from there; players rejoin automatically.
 
 Scores are not stored; each is the count of rounds where a player's answer matched the admin's. The leaderboard ranks by correct answers, then by faster average time. Each row shows the average time, unanswered rounds (since the player joined) and total answer changes, and expands to show per-round pick, time and changes.
 
