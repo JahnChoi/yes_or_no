@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -39,6 +40,40 @@ const _fadesOut = {
 const _musicLevel = 0.35;
 const _storageKey = 'yes_or_no.volume';
 
+/// One <audio> element and its loudness.
+///
+/// Loudness is set through a Web Audio gain node once the page's AudioContext
+/// is running, because iOS Safari ignores an element's `volume` (it is
+/// read-only there, always 1); until then, and in browsers without Web Audio,
+/// it falls back to `volume`.
+class _Voice {
+  _Voice(String file, this.level, {bool loop = false})
+    : el = web.HTMLAudioElement()
+        // Relative URLs resolve against the page's <base href>, /yes_or_no/.
+        ..src = 'sounds/$file'
+        ..preload = 'auto'
+        ..loop = loop;
+
+  final web.HTMLAudioElement el;
+
+  /// Loudness at full master volume.
+  final double level;
+
+  /// Share of [level] a fade leaves, 0..1.
+  double k = 1;
+
+  /// Silenced while it is being primed.
+  bool silent = false;
+
+  web.GainNode? gain;
+
+  /// An audible play() has been allowed, so later plays will be too.
+  bool unlocked = false;
+
+  /// Bumped by each real play, so a priming in flight leaves it alone.
+  int token = 0;
+}
+
 class _WebSoundPlayer implements SoundPlayer {
   _WebSoundPlayer() {
     final saved = double.tryParse(
@@ -48,36 +83,50 @@ class _WebSoundPlayer implements SoundPlayer {
     _applyVolume();
   }
 
-  // Relative URLs resolve against the page's <base href>, e.g. /yes_or_no/.
   final _audio = {
-    for (final s in GameSound.values)
-      s: web.HTMLAudioElement()
-        ..src = 'sounds/${_file[s]}'
-        ..preload = 'auto',
+    for (final s in GameSound.values) s: _Voice(_file[s]!, _level[s]!),
   };
-  final _music = web.HTMLAudioElement()
-    ..src = 'sounds/round_music.mp3'
-    ..preload = 'auto'
-    ..loop = true;
+  final _music = _Voice('round_music.mp3', _musicLevel, loop: true);
 
   final _volume = ValueNotifier<double>(0.8);
-  bool _unlocked = false;
   bool _musicOn = false;
 
-  /// Running while the music fades out; it owns the music's volume until done.
+  web.AudioContext? _ctx;
+  bool _ctxTried = false;
+  bool _routed = false;
+
+  /// Running while the music fades out; it owns the music's [_Voice.k].
   Timer? _fade;
 
-  /// Running while a [_fadesOut] clip plays; each owns its clip's volume.
+  /// Running while a [_fadesOut] clip plays; each owns its clip's [_Voice.k].
   final _clipFades = <GameSound, Timer>{};
 
-  Iterable<web.HTMLAudioElement> get _all => [..._audio.values, _music];
+  Iterable<_Voice> get _all => [..._audio.values, _music];
+
+  /// Sets [v]'s loudness: master volume x its level x its fade share.
+  /// Gain changes glide over 60 ms so slider moves and fade steps don't click.
+  void _set(_Voice v, {bool instant = false}) {
+    final target = v.silent ? 0.0 : v.level * _volume.value * v.k;
+    final g = v.gain;
+    if (g == null) {
+      v.el.volume = target.clamp(0.0, 1.0);
+      return;
+    }
+    final p = g.gain;
+    final now = _ctx!.currentTime;
+    p.cancelScheduledValues(now);
+    if (instant) {
+      p.setValueAtTime(target, now);
+    } else {
+      p.setValueAtTime(p.value, now);
+      p.linearRampToValueAtTime(target, now + 0.06);
+    }
+  }
 
   void _applyVolume() {
-    final v = _volume.value;
-    for (final e in _audio.entries) {
-      if (!_clipFades.containsKey(e.key)) e.value.volume = _level[e.key]! * v;
+    for (final v in _all) {
+      _set(v);
     }
-    if (_fade == null) _music.volume = _musicLevel * v;
   }
 
   @override
@@ -90,64 +139,132 @@ class _WebSoundPlayer implements SoundPlayer {
     web.window.localStorage.setItem(_storageKey, '${_volume.value}');
   }
 
+  /// Called on every pointer press and release: browsers allow sound only
+  /// from a tap (on touch screens, the release), so this resumes the audio
+  /// context and primes each sound until every one is allowed.
   @override
   void unlock() {
-    if (_unlocked) return;
-    _unlocked = true;
-    for (final a in _all) {
-      if (a == _music && _musicOn) {
-        // The round is already on (e.g. the page was reloaded mid-round, so
-        // the first attempt was blocked): start it for real during this tap.
-        _start(a);
-        continue;
-      }
-      a.muted = true;
-      a.play().toDart.then(
-        (_) {
-          if (a == _music && _musicOn) {
-            a.muted = false; // the round began while priming: keep playing
-            return;
-          }
-          a.pause();
-          a.currentTime = 0;
-          a.muted = false;
-        },
-        onError: (Object _) {
-          a.muted = false;
-        },
-      );
+    _ensureContext();
+    final ctx = _ctx;
+    if (ctx != null && ctx.state != 'running') {
+      ctx.resume().toDart.then((_) => _route(), onError: (Object _) {});
+    } else if (ctx != null) {
+      _route();
+    }
+    for (final v in _all) {
+      if (!v.unlocked) _prime(v);
     }
   }
 
-  void _start(web.HTMLAudioElement a) {
-    a.muted = false;
-    a.currentTime = 0;
+  void _ensureContext() {
+    if (_ctxTried) return;
+    _ctxTried = true;
+    try {
+      _ctx = web.AudioContext();
+    } catch (_) {
+      return; // no Web Audio: element volume it is
+    }
+    // iOS mutes Web Audio with the silent switch unless the page asks for
+    // media playback, which plain <audio> always got (Safari 16.4+).
+    final nav = web.window.navigator as JSObject;
+    final session = nav['audioSession'];
+    if (session != null && session.isA<JSObject>()) {
+      (session as JSObject)['type'] = 'playback'.toJS;
+    }
+  }
+
+  /// Sends every element through its own gain node, once the context runs
+  /// (before that, a routed element would be silent).
+  void _route() {
+    final ctx = _ctx;
+    if (_routed || ctx == null || ctx.state != 'running') return;
+    _routed = true;
+    for (final v in _all) {
+      try {
+        final g = ctx.createGain();
+        ctx.createMediaElementSource(v.el).connect(g);
+        g.connect(ctx.destination);
+        v.gain = g;
+        v.el.volume = 1;
+        v.unlocked = false; // re-prove it through the gain node
+        _set(v, instant: true);
+      } catch (_) {
+        // This element keeps using its own volume.
+      }
+    }
+  }
+
+  /// Plays [v] silently and stops it, so a later play is allowed. Through a
+  /// gain node it plays unmuted at gain 0, which only succeeds if the
+  /// browser really allows sound; otherwise it is muted.
+  void _prime(_Voice v) {
+    if (!v.el.paused) {
+      if (!v.el.muted && !v.silent) v.unlocked = true;
+      return;
+    }
+    if (v == _music && _musicOn) {
+      // The round is already on (e.g. the page was reloaded mid-round, so
+      // the first attempt was blocked): start it for real during this tap.
+      _start(v);
+      return;
+    }
+    final token = ++v.token;
+    final viaGain = v.gain != null;
+    if (viaGain) {
+      v.silent = true;
+      _set(v, instant: true);
+    } else {
+      v.el.muted = true;
+    }
+    void restore() {
+      v.silent = false;
+      v.el.muted = false;
+      _set(v, instant: true);
+    }
+
+    v.el.play().toDart.then(
+      (_) {
+        if (v.token != token) return; // a real play took over
+        v.el.pause();
+        v.el.currentTime = 0;
+        if (viaGain || _ctx == null) v.unlocked = true;
+        restore();
+      },
+      onError: (Object _) {
+        if (v.token == token) restore();
+      },
+    );
+  }
+
+  void _start(_Voice v) {
+    v.token++;
+    v.silent = false;
+    v.el.muted = false;
+    _set(v, instant: true);
+    v.el.currentTime = 0;
     // A browser that still blocks sound just stays quiet.
-    a.play().toDart.then((_) {}, onError: (Object _) {});
+    v.el.play().toDart.then((_) {
+      if (v.gain != null || _ctx == null) v.unlocked = true;
+    }, onError: (Object _) {});
   }
 
   @override
   void play(GameSound sound) {
     if (_volume.value == 0) return;
-    final a = _audio[sound]!;
+    final v = _audio[sound]!;
     _clipFades.remove(sound)?.cancel();
-    a.volume = _level[sound]! * _volume.value;
-    _start(a);
+    v.k = 1;
+    _start(v);
     if (_fadesOut[sound] case final shape?) {
-      _fadeEnd(sound, a, shape.end, shape.fade);
+      _fadeEnd(sound, v, shape.end, shape.fade);
     }
   }
 
-  /// Eases [a] down to silence over the [fadeS] seconds before [endS] (or the
+  /// Eases [v] down to silence over the [fadeS] seconds before [endS] (or the
   /// end of the file), then stops it there.
-  void _fadeEnd(
-    GameSound sound,
-    web.HTMLAudioElement a,
-    double? endS,
-    double fadeS,
-  ) {
+  void _fadeEnd(GameSound sound, _Voice v, double? endS, double fadeS) {
+    final a = v.el;
     _clipFades[sound] = Timer.periodic(const Duration(milliseconds: 50), (t) {
-      final full = _level[sound]! * _volume.value;
       // duration is NaN until the file's metadata has loaded.
       final end = endS == null ? a.duration : math.min(endS, a.duration);
       final remaining = end - a.currentTime;
@@ -155,15 +272,14 @@ class _WebSoundPlayer implements SoundPlayer {
         t.cancel();
         _clipFades.remove(sound);
         a.pause();
-        a.volume = full; // ready for next time
+        v.k = 1; // ready for next time
+        _set(v, instant: true);
         return;
       }
-      if (remaining.isNaN || remaining >= fadeS) {
-        a.volume = full; // also follows the slider before the fade starts
-        return;
-      }
+      if (remaining.isNaN || remaining >= fadeS) return;
       // Equal-power curve, like the music fade.
-      a.volume = full * math.sin(math.max(0, remaining) / fadeS * math.pi / 2);
+      v.k = math.sin(math.max(0, remaining) / fadeS * math.pi / 2);
+      _set(v);
     });
   }
 
@@ -171,7 +287,7 @@ class _WebSoundPlayer implements SoundPlayer {
   void startMusic() {
     _fade?.cancel();
     _fade = null;
-    _music.volume = _musicLevel * _volume.value;
+    _music.k = 1;
     _musicOn = true;
     _start(_music);
   }
@@ -180,7 +296,7 @@ class _WebSoundPlayer implements SoundPlayer {
   void stopMusic() {
     _musicOn = false;
     _fade?.cancel();
-    if (_music.paused) {
+    if (_music.el.paused) {
       _fade = null;
       return;
     }
@@ -192,13 +308,14 @@ class _WebSoundPlayer implements SoundPlayer {
       if (done >= 1) {
         timer.cancel();
         _fade = null;
-        _music.pause();
-        _music.volume = _musicLevel * _volume.value; // ready for next round
+        _music.el.pause();
+        _music.k = 1; // ready for next round
+        _set(_music, instant: true);
         return;
       }
       // Equal-power curve: eases out smoothly instead of dropping off.
-      _music.volume =
-          _musicLevel * _volume.value * math.cos(done * math.pi / 2);
+      _music.k = math.cos(done * math.pi / 2);
+      _set(_music);
     });
   }
 }

@@ -30,7 +30,9 @@ class YesOrNoApp extends StatelessWidget {
       // Any tap primes the end-of-game sounds so browsers allow them later.
       builder: (context, child) => Listener(
         behavior: HitTestBehavior.translucent,
+        // iPhones count only a finger lifting as a tap that may start sound.
         onPointerDown: (_) => sounds.unlock(),
+        onPointerUp: (_) => sounds.unlock(),
         child: child,
       ),
       home: AuthGate(auth: AuthService(), games: GameService()),

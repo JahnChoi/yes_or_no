@@ -38,7 +38,8 @@ abstract class SoundPlayer {
 
   /// Browsers only let a page play sound after the person has interacted
   /// with it, and iOS Safari only for audio first started during a tap.
-  /// Call this from any tap; it primes every sound once, silently.
+  /// Call this on every pointer press and release; it resumes audio and
+  /// primes each sound silently until they are all allowed.
   void unlock();
 
   void play(GameSound sound);
