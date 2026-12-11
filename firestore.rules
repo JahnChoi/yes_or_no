@@ -42,8 +42,9 @@ service cloud.firestore {
         && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['name'])
         && validName(request.resource.data.name);
-      // A player who leaves deletes their own name.
-      allow delete: if signedIn() && request.auth.uid == uid;
+      // A player who leaves deletes their own name; an admin removing a
+      // player deletes it too, which sends that player back to name entry.
+      allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
     }
 
     match /meta/{doc} {

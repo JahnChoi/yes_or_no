@@ -71,6 +71,50 @@ void main() {
     expect(picked, Answer.no);
   });
 
+  testWidgets('admin can remove a player after confirming; players cannot', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    const game = Game(id: 'g', round: 1, isActive: true, results: {});
+    const players = [
+      Player(uid: 'a', name: 'Alex', answers: {}),
+      Player(uid: 'b', name: 'Bo', answers: {}),
+    ];
+    Player? removed;
+
+    Widget screen({required bool admin}) => _wrap(GameScreen(
+          key: ValueKey(admin),
+          game: game,
+          players: players,
+          myUid: admin ? 'admin' : 'b',
+          isAdmin: admin,
+          onAnswer: (_) async {},
+          onEndGame: () async {},
+          onAdminLogin: () {},
+          onSignOut: () {},
+          onRemovePlayer: admin ? (p) async => removed = p : null,
+        ));
+
+    await tester.pumpWidget(screen(admin: false));
+    expect(find.byTooltip('Remove Alex'), findsNothing);
+
+    await tester.pumpWidget(screen(admin: true));
+    await tester.tap(find.byTooltip('Remove Alex'));
+    await tester.pumpAndSettle();
+    expect(find.text('Remove Alex?'), findsOneWidget);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(removed, isNull);
+
+    await tester.tap(find.byTooltip('Remove Alex'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
+    expect(removed?.uid, 'a');
+  });
+
   test('standings share rank on ties', () {
     const game = Game(id: 'g', round: 3, isActive: false, results: {1: Answer.yes, 2: Answer.no});
     final s = standingsFor(game, const [

@@ -108,6 +108,16 @@ test('leaving: players delete only their own records, in any game state', async 
   await assertSucceeds(deleteDoc(doc(player(), 'users', 'p1')));
 });
 
+test('admin removal: admins delete any player and name; others cannot', async () => {
+  await env.withSecurityRulesDisabled((ctx) =>
+    setDoc(doc(ctx.firestore(), 'users', 'p1'), { name: 'Sam' }),
+  );
+  await assertFails(deleteDoc(doc(stranger(), 'games/g1/players', 'p1')));
+  await assertFails(deleteDoc(doc(stranger(), 'users', 'p1')));
+  await assertSucceeds(deleteDoc(doc(admin(), 'games/g1/players', 'p1')));
+  await assertSucceeds(deleteDoc(doc(admin(), 'users', 'p1')));
+});
+
 test('answers lock once the admin reveals the round', async () => {
   await assertSucceeds(updateDoc(doc(admin(), 'games', 'g1'), { 'results.2': 'no', round: 3 }));
   await assertFails(updateDoc(doc(player(), 'games/g1/players', 'p1'), { 'answers.2': 'no' }));

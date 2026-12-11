@@ -6,6 +6,7 @@ import '../models.dart';
 import '../theme.dart';
 import '../widgets/admin_badge.dart';
 import '../widgets/answer_button.dart';
+import '../widgets/remove_player_button.dart';
 import '../widgets/scoreboard.dart';
 
 class GameScreen extends StatefulWidget {
@@ -19,6 +20,7 @@ class GameScreen extends StatefulWidget {
     required this.onEndGame,
     required this.onAdminLogin,
     required this.onSignOut,
+    this.onRemovePlayer,
   });
 
   final Game game;
@@ -31,6 +33,9 @@ class GameScreen extends StatefulWidget {
   final Future<void> Function() onEndGame;
   final VoidCallback onAdminLogin;
   final VoidCallback onSignOut;
+
+  /// Admin only: removes a player from the game.
+  final RemovePlayer? onRemovePlayer;
 
   @override
   State<GameScreen> createState() => _GameScreenState();
@@ -144,6 +149,7 @@ class _GameScreenState extends State<GameScreen> {
       players: widget.players,
       myUid: widget.myUid,
       showAnswered: widget.isAdmin,
+      onRemove: widget.onRemovePlayer,
     );
 
     return Scaffold(

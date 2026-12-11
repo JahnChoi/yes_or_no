@@ -11,6 +11,7 @@ import 'services/auth_service.dart';
 import 'services/game_service.dart';
 import 'theme.dart';
 import 'widgets/admin_badge.dart';
+import 'widgets/remove_player_button.dart';
 
 class YesOrNoApp extends StatelessWidget {
   const YesOrNoApp({super.key});
@@ -46,7 +47,11 @@ class AuthGate extends StatelessWidget {
 
   Future<void> _adminLogin() async {
     try {
-      await auth.signInAsAdmin();
+      final formerPlayer = await auth.signInAsAdmin();
+      // A player who switches to admin should not stay behind on the scoreboard.
+      if (formerPlayer != null) {
+        await games.removeFromCurrentGame(formerPlayer).catchError((Object _) {});
+      }
     } on NotAdminException catch (e) {
       showMessage('$e Ask the game owner to add you.');
     } on FirebaseAuthException catch (e) {
@@ -142,15 +147,33 @@ class _PlayerGate extends StatefulWidget {
 }
 
 class _PlayerGateState extends State<_PlayerGate> {
-  late final Stream<String?> _name = widget.auth.nameOf(widget.uid);
+  late final StreamSubscription<String?> _sub;
+  bool _loaded = false;
+  String? _name;
 
   @override
-  Widget build(BuildContext context) => StreamBuilder<String?>(
-        stream: _name,
-        builder: (context, snap) => snap.connectionState == ConnectionState.waiting
-            ? const _Loading()
-            : widget.builder(snap.data),
-      );
+  void initState() {
+    super.initState();
+    _sub = widget.auth.nameOf(widget.uid).listen((name) {
+      // The admin deleted this player's name: they were removed from the game.
+      if (_name != null && name == null && !widget.auth.isLeaving) {
+        showMessage('You were removed from the game by the admin.');
+      }
+      setState(() {
+        _loaded = true;
+        _name = name;
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _sub.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _loaded ? widget.builder(_name) : const _Loading();
 }
 
 /// Follows whichever game is current and shows the right screen for it.
@@ -258,6 +281,9 @@ class _GameViewState extends State<_GameView> {
     super.dispose();
   }
 
+  RemovePlayer? get _removePlayer =>
+      s.isAdmin ? (player) => games.removePlayer(widget.gameId, player.uid) : null;
+
   /// Players are removed from the game (scoreboard and final leaderboard)
   /// before their account is deleted; admins simply sign out.
   Future<void> _leave() async {
@@ -294,6 +320,7 @@ class _GameViewState extends State<_GameView> {
         isAdmin: s.isAdmin,
         onNewGame: games.startGame,
         onSignOut: _leave,
+        onRemovePlayer: _removePlayer,
       );
     }
 
@@ -308,6 +335,7 @@ class _GameViewState extends State<_GameView> {
       onEndGame: () => games.endGame(widget.gameId),
       onAdminLogin: s.onAdminLogin,
       onSignOut: _leave,
+      onRemovePlayer: _removePlayer,
     );
   }
 }

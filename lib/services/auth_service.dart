@@ -36,18 +36,25 @@ class AuthService {
     if (user == null || !user.isAnonymous) {
       user = (await _auth.signInAnonymously()).user!;
     }
+    isLeaving = false;
     await _userDoc(user.uid).set({'name': name.trim()});
   }
 
   /// Google sign-in, then verifies the account is on the `admins` allowlist.
   /// Throws [NotAdminException] (and signs out) when it is not.
-  Future<void> signInAsAdmin() async {
+  ///
+  /// Returns the uid of the anonymous player this browser was signed in as
+  /// before, if any, so the caller can remove that player from the game.
+  Future<String?> signInAsAdmin() async {
+    final previous = _auth.currentUser;
+    final previousPlayerUid = previous != null && previous.isAnonymous ? previous.uid : null;
     final cred = await _auth.signInWithPopup(GoogleAuthProvider());
     if (!await isAdmin(cred.user!)) {
       final email = cred.user?.email;
       await _auth.signOut();
       throw NotAdminException(email);
     }
+    return previousPlayerUid;
   }
 
   Future<bool> isAdmin(User user) async {
@@ -63,12 +70,17 @@ class AuthService {
 
   Future<void> signOut() => _auth.signOut();
 
+  /// True once this player chose to leave, so losing their name is not
+  /// mistaken for being removed by the admin.
+  bool isLeaving = false;
+
   /// Signs a player out for good: deletes their saved name and their
   /// anonymous account (which also signs them out).
   Future<void> leaveAsPlayer() async {
     final user = _auth.currentUser;
     if (user == null) return;
     if (!user.isAnonymous) return _auth.signOut();
+    isLeaving = true;
     try {
       await _userDoc(user.uid).delete();
     } on FirebaseException {

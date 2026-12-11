@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
 import '../theme.dart';
+import 'remove_player_button.dart';
 
 /// Live tally of every player's score in the current game.
 class Scoreboard extends StatelessWidget {
@@ -11,6 +12,7 @@ class Scoreboard extends StatelessWidget {
     required this.players,
     required this.myUid,
     required this.showAnswered,
+    this.onRemove,
   });
 
   final Game game;
@@ -19,6 +21,9 @@ class Scoreboard extends StatelessWidget {
 
   /// When true (admin view), marks which players have answered this round.
   final bool showAnswered;
+
+  /// Admin only: shows a remove button on each row.
+  final RemovePlayer? onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -90,6 +95,10 @@ class Scoreboard extends StatelessWidget {
                                 ),
                               Text('${s.score}',
                                   style: text.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+                              if (onRemove != null) ...[
+                                const SizedBox(width: 4),
+                                RemovePlayerButton(player: s.player, onRemove: onRemove!),
+                              ],
                             ],
                           ),
                         );

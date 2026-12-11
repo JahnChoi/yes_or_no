@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/admin_badge.dart';
+import '../widgets/remove_player_button.dart';
 
 class LeaderboardScreen extends StatefulWidget {
   const LeaderboardScreen({
@@ -13,6 +14,7 @@ class LeaderboardScreen extends StatefulWidget {
     required this.isAdmin,
     required this.onNewGame,
     required this.onSignOut,
+    this.onRemovePlayer,
   });
 
   final Game game;
@@ -21,6 +23,9 @@ class LeaderboardScreen extends StatefulWidget {
   final bool isAdmin;
   final Future<void> Function() onNewGame;
   final VoidCallback onSignOut;
+
+  /// Admin only: removes a player from the final leaderboard.
+  final RemovePlayer? onRemovePlayer;
 
   @override
   State<LeaderboardScreen> createState() => _LeaderboardScreenState();
@@ -97,10 +102,19 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                                           fontWeight: isMe ? FontWeight.bold : FontWeight.normal,
                                         ),
                                       ),
-                                      trailing: Text(
-                                        '${s.score} / ${widget.game.roundsPlayed}',
-                                        style: text.titleMedium
-                                            ?.copyWith(fontWeight: FontWeight.bold),
+                                      trailing: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            '${s.score} / ${widget.game.roundsPlayed}',
+                                            style: text.titleMedium
+                                                ?.copyWith(fontWeight: FontWeight.bold),
+                                          ),
+                                          if (widget.onRemovePlayer case final remove?) ...[
+                                            const SizedBox(width: 8),
+                                            RemovePlayerButton(player: s.player, onRemove: remove),
+                                          ],
+                                        ],
                                       ),
                                     );
                                   },

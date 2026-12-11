@@ -49,6 +49,19 @@ class GameService {
 
   // ---- Admin actions --------------------------------------------------------
 
+  /// Removes a player from the game and deletes their saved name, which also
+  /// sends them back to name entry if their tab is still open.
+  Future<void> removePlayer(String gameId, String uid) => (_db.batch()
+        ..delete(_players(gameId).doc(uid))
+        ..delete(_db.collection('users').doc(uid)))
+      .commit();
+
+  /// Removes [uid] from whichever game is current, if there is one.
+  Future<void> removeFromCurrentGame(String uid) async {
+    final gameId = (await _meta.get()).data()?['currentGameId'] as String?;
+    if (gameId != null) await removePlayer(gameId, uid);
+  }
+
   Future<void> startGame() async {
     final ref = _games.doc();
     final batch = _db.batch()
