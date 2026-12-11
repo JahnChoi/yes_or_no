@@ -156,7 +156,11 @@ class _GameScreenState extends State<GameScreen> {
     // The admin resolved a round: everyone shows the result at the same time.
     if (widget.game.round > old.game.round) {
       final resolved = widget.game.round - 1;
-      if (widget.game.results.containsKey(resolved)) _showFeedback(resolved);
+      if (widget.game.results.containsKey(resolved)) {
+        _showFeedback(resolved);
+        // The audience gasps as players see the answer.
+        if (!widget.isAdmin) widget.sounds?.play(GameSound.gasp);
+      }
     }
     _syncClock();
     _syncMusic();

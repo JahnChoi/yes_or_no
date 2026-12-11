@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 
-import 'sounds_stub.dart' if (dart.library.js_interop) 'sounds_web.dart' as platform;
+import 'sounds_stub.dart'
+    if (dart.library.js_interop) 'sounds_web.dart'
+    as platform;
 
 /// Short sound effects in `web/sounds/` (made by `tool/make_sounds.py`).
 enum GameSound {
@@ -15,6 +17,9 @@ enum GameSound {
 
   /// Any player switches their answer mid-round (everyone hears it).
   changed,
+
+  /// The audience gasps as the answer is revealed (players hear it).
+  gasp,
 }
 
 /// Plays the game's sound effects and the looping round music, all scaled by
@@ -34,8 +39,13 @@ abstract class SoundPlayer {
 
   /// Starts the round music from the beginning, looping until [stopMusic].
   void startMusic();
+
+  /// Fades the round music out over [musicFade], then stops it.
   void stopMusic();
 }
+
+/// How long the round music takes to fade out when a round ends.
+const musicFade = Duration(milliseconds: 1500);
 
 /// The app's one sound player.
 final SoundPlayer sounds = platform.createSoundPlayer();

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:js_interop';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:web/web.dart' as web;
@@ -14,13 +16,16 @@ const _level = {
   GameSound.defeat: 0.8,
   GameSound.answered: 0.6,
   GameSound.changed: 0.6,
+  GameSound.gasp: 0.7,
 };
 const _musicLevel = 0.35;
 const _storageKey = 'yes_or_no.volume';
 
 class _WebSoundPlayer implements SoundPlayer {
   _WebSoundPlayer() {
-    final saved = double.tryParse(web.window.localStorage.getItem(_storageKey) ?? '');
+    final saved = double.tryParse(
+      web.window.localStorage.getItem(_storageKey) ?? '',
+    );
     if (saved != null) _volume.value = saved.clamp(0.0, 1.0);
     _applyVolume();
   }
@@ -41,6 +46,9 @@ class _WebSoundPlayer implements SoundPlayer {
   bool _unlocked = false;
   bool _musicOn = false;
 
+  /// Running while the music fades out; it owns the music's volume until done.
+  Timer? _fade;
+
   Iterable<web.HTMLAudioElement> get _all => [..._audio.values, _music];
 
   void _applyVolume() {
@@ -48,7 +56,7 @@ class _WebSoundPlayer implements SoundPlayer {
     for (final e in _audio.entries) {
       e.value.volume = _level[e.key]! * v;
     }
-    _music.volume = _musicLevel * v;
+    if (_fade == null) _music.volume = _musicLevel * v;
   }
 
   @override
@@ -105,6 +113,9 @@ class _WebSoundPlayer implements SoundPlayer {
 
   @override
   void startMusic() {
+    _fade?.cancel();
+    _fade = null;
+    _music.volume = _musicLevel * _volume.value;
     _musicOn = true;
     _start(_music);
   }
@@ -112,6 +123,26 @@ class _WebSoundPlayer implements SoundPlayer {
   @override
   void stopMusic() {
     _musicOn = false;
-    _music.pause();
+    _fade?.cancel();
+    if (_music.paused) {
+      _fade = null;
+      return;
+    }
+    // Driven by elapsed time, not tick count: background tabs run timers
+    // as rarely as once a second, and the fade must still end on time.
+    final clock = Stopwatch()..start();
+    _fade = Timer.periodic(const Duration(milliseconds: 50), (timer) {
+      final done = clock.elapsedMilliseconds / musicFade.inMilliseconds;
+      if (done >= 1) {
+        timer.cancel();
+        _fade = null;
+        _music.pause();
+        _music.volume = _musicLevel * _volume.value; // ready for next round
+        return;
+      }
+      // Equal-power curve: eases out smoothly instead of dropping off.
+      _music.volume =
+          _musicLevel * _volume.value * math.cos(done * math.pi / 2);
+    });
   }
 }

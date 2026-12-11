@@ -484,7 +484,7 @@ void main() {
       await show(const [a0, b0], game: const Game(
           id: 'g', round: 3, isActive: true, results: {1: Answer.yes, 2: Answer.no}));
       await tester.pump(const Duration(seconds: 3));
-      expect(fake.played, hasLength(2));
+      expect(fake.played.where((s) => s != GameSound.gasp), hasLength(2));
     });
 
     testWidgets('music loops while a round is open and stops when it ends', (tester) async {
@@ -520,6 +520,37 @@ void main() {
 
       // Leaving the game screen (game over / sign-out) stops it.
       await tester.pumpWidget(Container());
+      expect(fake.music.last, 'stop');
+    });
+
+    testWidgets('players hear the audience gasp when an answer is revealed; the admin does not',
+        (tester) async {
+      _desktop(tester);
+      const revealed = Game(id: 'g', round: 3, isActive: true,
+          results: {1: Answer.yes, 2: Answer.no});
+      for (final admin in [false, true]) {
+        final fake = _FakeSounds();
+        Future<void> show(Game game) => tester.pumpWidget(_wrap(_gameScreen(
+            key: ValueKey('s$admin'), game: game, players: const [a0], myUid: 'a',
+            isAdmin: admin, sounds: fake)));
+        await show(open);
+        await show(open); // updates within the round: no gasp
+        await show(revealed);
+        await tester.pump(const Duration(seconds: 3));
+        expect(fake.played.where((s) => s == GameSound.gasp), hasLength(admin ? 0 : 1),
+            reason: admin ? 'admin' : 'player');
+        await tester.pumpWidget(Container());
+      }
+
+      // Ending the game without revealing the round: no gasp.
+      final fake = _FakeSounds();
+      await tester.pumpWidget(_wrap(_gameScreen(
+          key: const ValueKey('end'), game: open, players: const [a0], myUid: 'a', sounds: fake)));
+      await tester.pumpWidget(_wrap(_gameScreen(
+          key: const ValueKey('end'),
+          game: const Game(id: 'g', round: 2, isActive: false, results: {1: Answer.yes}),
+          players: const [a0], myUid: 'a', sounds: fake)));
+      expect(fake.played, isNot(contains(GameSound.gasp)));
       expect(fake.music.last, 'stop');
     });
 

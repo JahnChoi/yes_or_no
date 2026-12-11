@@ -8,9 +8,12 @@ defeat.wav   a "sad trombone": four descending brassy notes, the last one
              wobbling and fading out, about 1.7 seconds.
 answered.wav a single bright bell "ding" when any player locks in an answer.
 changed.wav  a softer, lower two-note "bloop-bloop" when a player switches.
+gasp.wav     an audience gasp ("hhuh!") at each reveal: two dozen breathy
+             voices with a little voiced "oh", staggered, in a small room.
 """
 import math
 import os
+import random
 import struct
 import wave
 
@@ -108,8 +111,68 @@ def changed():
     write('changed.wav', buf, 0.45)
 
 
+class Bandpass:
+    """RBJ biquad band-pass (0 dB peak)."""
+
+    def __init__(self, freq, q):
+        w = 2 * math.pi * freq / RATE
+        alpha = math.sin(w) / (2 * q)
+        a0 = 1 + alpha
+        self.b0, self.b2 = alpha / a0, -alpha / a0
+        self.a1, self.a2 = -2 * math.cos(w) / a0, (1 - alpha) / a0
+        self.x1 = self.x2 = self.y1 = self.y2 = 0.0
+
+    def __call__(self, x):
+        y = self.b0 * x + self.b2 * self.x2 - self.a1 * self.y1 - self.a2 * self.y2
+        self.x2, self.x1, self.y2, self.y1 = self.x1, x, self.y1, y
+        return y
+
+
+def gasp():
+    rng = random.Random(7)
+    length = 1.2
+    buf = [0.0] * int(length * RATE)
+    for _ in range(24):
+        onset = rng.uniform(0.0, 0.12)
+        dur = rng.uniform(0.45, 0.8)
+        peak = rng.uniform(0.07, 0.14)       # seconds to the loudest point
+        f0 = rng.uniform(170, 330)           # voice pitch, rising a little ("oh!")
+        voiced = rng.uniform(0.05, 0.3)
+        gain = rng.uniform(0.6, 1.0)
+        # Vowel between "ah" and "oh", per voice.
+        formants = [Bandpass(rng.uniform(550, 800), 5), Bandpass(rng.uniform(950, 1300), 6),
+                    Bandpass(rng.uniform(2300, 2800), 8)]
+        fgain = [1.0, 0.7, 0.25]
+        phase = 0.0
+        n0 = int(onset * RATE)
+        for i in range(int(dur * RATE)):
+            t = i / RATE
+            # Sharp inhale, then a falling tail.
+            env = (t / peak) ** 1.5 if t < peak else math.exp(-(t - peak) * 6.0)
+            f = f0 * (1 + 0.12 * min(1.0, t / 0.2))
+            phase = (phase + f / RATE) % 1.0
+            pulse = (1 - 2 * phase) * min(1.0, max(0.0, (t - 0.05) / 0.08))
+            x = rng.uniform(-1, 1) + voiced * pulse
+            y = sum(g * flt(x) for g, flt in zip(fgain, formants))
+            idx = n0 + i
+            if idx < len(buf):
+                buf[idx] += gain * env * y
+    # A small room: a few short feedback echoes.
+    out = buf[:]
+    for delay_ms, fb in ((23, 0.35), (31, 0.3), (47, 0.25)):
+        d = int(delay_ms * RATE / 1000)
+        for i in range(d, len(out)):
+            out[i] += fb * out[i - d] * 0.5
+    # Gentle fade on the very end.
+    tail = int(0.15 * RATE)
+    for i in range(tail):
+        out[-1 - i] *= i / tail
+    write('gasp.wav', out, 0.5)
+
+
 if __name__ == '__main__':
     victory()
     defeat()
     answered()
     changed()
+    gasp()
