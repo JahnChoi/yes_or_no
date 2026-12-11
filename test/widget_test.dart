@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yes_or_no/models.dart';
 import 'package:yes_or_no/screens/game_screen.dart';
+import 'package:yes_or_no/screens/leaderboard_screen.dart';
 import 'package:yes_or_no/screens/name_entry_screen.dart';
 import 'package:yes_or_no/theme.dart';
 
@@ -9,6 +10,35 @@ Widget _wrap(Widget child) => MaterialApp(
       theme: buildDarkTheme(),
       scaffoldMessengerKey: scaffoldMessengerKey,
       home: child,
+    );
+
+void _desktop(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1400, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+}
+
+GameScreen _gameScreen({
+  required Game game,
+  required List<Player> players,
+  String myUid = 'me',
+  bool isAdmin = false,
+  Future<void> Function(Answer, AnswerTiming?)? onAnswer,
+  Future<void> Function()? onBeginRound,
+  Key? key,
+}) =>
+    GameScreen(
+      key: key,
+      game: game,
+      players: players,
+      myUid: myUid,
+      isAdmin: isAdmin,
+      onAnswer: onAnswer ?? (_, _) async {},
+      onEndGame: () async {},
+      onAdminLogin: () {},
+      onSignOut: () {},
+      onBeginRound: onBeginRound,
+      onBeginEachRoundChanged: isAdmin ? (_) {} : null,
     );
 
 void main() {
@@ -31,32 +61,14 @@ void main() {
     expect(joined, 'Sam');
   });
 
-  testWidgets('player sees round, YES/NO buttons and scores; no End Game', (tester) async {
-    tester.view.physicalSize = const Size(1400, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-
-    final game = Game(
-      id: 'g',
-      round: 3,
-      isActive: true,
-      results: const {1: Answer.yes, 2: Answer.no},
-    );
-    final players = [
-      const Player(uid: 'me', name: 'Sam', answers: {1: Answer.yes, 2: Answer.no, 3: Answer.yes}),
-      const Player(uid: 'b', name: 'Alex', answers: {1: Answer.no}),
-    ];
-    Answer? picked;
-
-    await tester.pumpWidget(_wrap(GameScreen(
-      game: game,
-      players: players,
-      myUid: 'me',
-      isAdmin: false,
-      onAnswer: (a) async => picked = a,
-      onEndGame: () async {},
-      onAdminLogin: () {},
-      onSignOut: () {},
+  testWidgets('player sees round, YES/NO buttons and scores; no admin controls', (tester) async {
+    _desktop(tester);
+    await tester.pumpWidget(_wrap(_gameScreen(
+      game: const Game(id: 'g', round: 3, isActive: true, results: {1: Answer.yes, 2: Answer.no}),
+      players: const [
+        Player(uid: 'me', name: 'Sam', answers: {1: Answer.yes, 2: Answer.no}),
+        Player(uid: 'b', name: 'Alex', answers: {1: Answer.no}),
+      ],
     )));
 
     expect(find.text('Round 3'), findsOneWidget);
@@ -64,18 +76,109 @@ void main() {
     expect(find.text('NO'), findsOneWidget);
     expect(find.text('End Game'), findsNothing);
     expect(find.text('ADMIN'), findsNothing);
+    expect(find.text('Begin each round'), findsNothing);
     expect(find.text('Sam (you)'), findsOneWidget);
+  });
 
+  testWidgets('answers carry stopwatch time and a change counter; same pick is ignored',
+      (tester) async {
+    _desktop(tester);
+    const game = Game(id: 'g', round: 1, isActive: true, results: {});
+    final sent = <(Answer, AnswerTiming?)>[];
+    var me = const Player(uid: 'me', name: 'Sam', answers: {});
+
+    Future<void> pump() => tester.pumpWidget(_wrap(_gameScreen(
+          key: const ValueKey('screen'),
+          game: game,
+          players: [me],
+          onAnswer: (a, t) async {
+            sent.add((a, t));
+            // Mirror what Firestore would hand back for the player's own doc.
+            me = Player(
+              uid: 'me',
+              name: 'Sam',
+              answers: {1: a},
+              times: {1: t!.elapsedMs},
+              changes: {1: t.changes},
+            );
+          },
+        )));
+
+    await pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+    await tester.tap(find.text('YES'));
+    await pump();
+    expect(sent.single.$1, Answer.yes);
+    expect(sent.single.$2!.changes, 0);
+    final firstMs = sent.single.$2!.elapsedMs;
+    expect(firstMs, greaterThanOrEqualTo(40));
+
+    await tester.tap(find.text('YES')); // same pick: nothing sent
+    await pump();
+    expect(sent, hasLength(1));
+
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
     await tester.tap(find.text('NO'));
+    await pump();
+    await tester.tap(find.text('YES'));
+    await pump();
+    expect([for (final s in sent) s.$2!.changes], [0, 1, 2]);
+    // The latest answer's time is measured from the round start, not the last tap.
+    expect(sent.last.$2!.elapsedMs, greaterThanOrEqualTo(firstMs + 40));
+  });
+
+  testWidgets('waiting round: players wait, admin gets Begin Round, YES/NO locked',
+      (tester) async {
+    _desktop(tester);
+    const waiting = Game(
+        id: 'g', round: 2, isActive: true, results: {1: Answer.yes}, roundStarted: false);
+    const players = [Player(uid: 'me', name: 'Sam', answers: {})];
+    var answers = 0, begins = 0;
+
+    await tester.pumpWidget(_wrap(_gameScreen(
+      key: const ValueKey('player'),
+      game: waiting,
+      players: players,
+      onAnswer: (_, _) async => answers++,
+    )));
+    expect(find.text('Waiting for the admin to begin round 2…'), findsOneWidget);
+    await tester.tap(find.text('YES'), warnIfMissed: false);
     await tester.pump();
-    expect(picked, Answer.no);
+    expect(answers, 0);
+
+    // Once begun, the player can answer.
+    await tester.pumpWidget(_wrap(_gameScreen(
+      key: const ValueKey('player'),
+      game: const Game(id: 'g', round: 2, isActive: true, results: {1: Answer.yes}),
+      players: players,
+      onAnswer: (_, _) async => answers++,
+    )));
+    expect(find.textContaining('Waiting for the admin'), findsNothing);
+    await tester.tap(find.text('YES'));
+    await tester.pump();
+    expect(answers, 1);
+
+    await tester.pumpWidget(_wrap(_gameScreen(
+      key: const ValueKey('admin'),
+      game: waiting,
+      players: players,
+      myUid: 'admin',
+      isAdmin: true,
+      onAnswer: (_, _) async => answers++,
+      onBeginRound: () async => begins++,
+    )));
+    expect(find.text('Begin each round'), findsOneWidget);
+    expect(find.text('Waiting to begin'), findsOneWidget);
+    await tester.tap(find.text('YES'), warnIfMissed: false);
+    await tester.pump();
+    expect(answers, 1);
+    await tester.tap(find.text('Begin Round 2'));
+    await tester.pump();
+    expect(begins, 1);
   });
 
   testWidgets('admin can remove a player after confirming; players cannot', (tester) async {
-    tester.view.physicalSize = const Size(1400, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-
+    _desktop(tester);
     const game = Game(id: 'g', round: 1, isActive: true, results: {});
     const players = [
       Player(uid: 'a', name: 'Alex', answers: {}),
@@ -89,7 +192,7 @@ void main() {
           players: players,
           myUid: admin ? 'admin' : 'b',
           isAdmin: admin,
-          onAnswer: (_) async {},
+          onAnswer: (_, _) async {},
           onEndGame: () async {},
           onAdminLogin: () {},
           onSignOut: () {},
@@ -115,15 +218,80 @@ void main() {
     expect(removed?.uid, 'a');
   });
 
-  test('standings share rank on ties', () {
-    const game = Game(id: 'g', round: 3, isActive: false, results: {1: Answer.yes, 2: Answer.no});
-    final s = standingsFor(game, const [
-      Player(uid: 'a', name: 'A', answers: {1: Answer.yes, 2: Answer.no}),
-      Player(uid: 'b', name: 'B', answers: {1: Answer.yes}),
-      Player(uid: 'c', name: 'C', answers: {2: Answer.no}),
-      Player(uid: 'd', name: 'D', answers: {}),
-    ]);
-    expect([for (final x in s) x.score], [2, 1, 1, 0]);
-    expect([for (final x in s) x.rank], [1, 2, 2, 4]);
+  group('standings', () {
+    const game = Game(
+      id: 'g',
+      round: 4,
+      isActive: false,
+      results: {1: Answer.yes, 2: Answer.no, 3: Answer.yes},
+    );
+
+    test('rank by correct answers, ties broken by faster average time', () {
+      final s = standingsFor(game, const [
+        Player(uid: 'slow', name: 'Slow', answers: {1: Answer.yes, 2: Answer.no},
+            times: {1: 3000, 2: 3000}),
+        Player(uid: 'fast', name: 'Fast', answers: {1: Answer.yes, 2: Answer.no},
+            times: {1: 1000, 2: 1200}),
+        Player(uid: 'best', name: 'Best',
+            answers: {1: Answer.yes, 2: Answer.no, 3: Answer.yes}, times: {1: 5000, 2: 5000, 3: 5000}),
+        Player(uid: 'twin', name: 'Twin', answers: {1: Answer.yes, 2: Answer.no},
+            times: {1: 1100, 2: 1100}),
+      ]);
+      expect([for (final x in s) x.player.name], ['Best', 'Fast', 'Twin', 'Slow']);
+      // Fast and Twin both average 1.100 s with 2 correct: they share a rank.
+      expect([for (final x in s) x.rank], [1, 2, 2, 4]);
+      expect(s[2].avgMs, 1100);
+    });
+
+    test('unanswered counts only rounds since joining; changes add up', () {
+      final s = standingsFor(game, const [
+        Player(uid: 'late', name: 'Late', joinedRound: 3, answers: {3: Answer.no},
+            times: {3: 900}, changes: {3: 2}),
+        Player(uid: 'idle', name: 'Idle', answers: {2: Answer.no}, times: {2: 400},
+            changes: {2: 1}),
+      ]);
+      final late = s.firstWhere((x) => x.player.uid == 'late');
+      final idle = s.firstWhere((x) => x.player.uid == 'idle');
+      expect(late.unanswered, 0);
+      expect([for (final r in late.rounds) r.round], [3]);
+      expect(late.totalChanges, 2);
+      expect(idle.unanswered, 2);
+      expect(idle.score, 1);
+      expect(idle.avgMs, 400);
+    });
+
+    test('formatSeconds shows milliseconds', () {
+      expect(formatSeconds(1203), '1.203 s');
+      expect(formatSeconds(45), '0.045 s');
+    });
+  });
+
+  testWidgets('leaderboard shows unanswered, avg time and per-round detail', (tester) async {
+    _desktop(tester);
+    await tester.pumpWidget(_wrap(LeaderboardScreen(
+      game: const Game(id: 'g', round: 4, isActive: false,
+          results: {1: Answer.yes, 2: Answer.no, 3: Answer.yes}),
+      players: const [
+        Player(uid: 'a', name: 'Sam', answers: {1: Answer.yes, 2: Answer.yes},
+            times: {1: 1203, 2: 2010}, changes: {2: 2}),
+      ],
+      myUid: 'x',
+      isAdmin: false,
+      onNewGame: () async {},
+      onSignOut: () {},
+    )));
+
+    expect(find.text('Total rounds played: 3'), findsOneWidget);
+    expect(find.text('Avg 1.607 s  ·  1 unanswered  ·  2 answer changes'), findsOneWidget);
+    expect(find.text('1 / 3'), findsOneWidget);
+    expect(find.text('R2'), findsNothing);
+
+    await tester.tap(find.text('Sam'));
+    await tester.pumpAndSettle();
+    expect(find.text('R1'), findsOneWidget);
+    expect(find.text('1.203 s'), findsOneWidget);
+    expect(find.text('2.010 s'), findsOneWidget);
+    expect(find.text('2 answer changes'), findsOneWidget);
+    expect(find.text('— unanswered'), findsOneWidget);
   });
 }

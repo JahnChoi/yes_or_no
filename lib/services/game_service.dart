@@ -16,6 +16,13 @@ class GameService {
   Stream<String?> currentGameId() =>
       _meta.snapshots().map((s) => s.data()?['currentGameId'] as String?);
 
+  /// Admin setting: when true, each new round waits for the admin to begin it.
+  Stream<bool> beginEachRound() =>
+      _meta.snapshots().map((s) => s.data()?['beginEachRound'] == true);
+
+  Future<bool> _beginEachRoundNow() async =>
+      (await _meta.get()).data()?['beginEachRound'] == true;
+
   Stream<Game?> game(String gameId) =>
       _games.doc(gameId).snapshots().map((s) => s.exists ? Game.fromDoc(s) : null);
 
@@ -25,23 +32,41 @@ class GameService {
 
   // ---- Player actions -------------------------------------------------------
 
-  /// Adds the player to the game if they are not in it yet.
-  Future<void> ensureJoined(String gameId, String uid, String name) async {
+  /// Adds the player to the game if they are not in it yet, recording the
+  /// round they joined in (earlier rounds don't count as unanswered).
+  Future<void> ensureJoined(String gameId, String uid, String name) {
     final ref = _players(gameId).doc(uid);
-    final snap = await ref.get();
-    if (!snap.exists) {
-      await ref.set({
+    return _db.runTransaction((tx) async {
+      if ((await tx.get(ref)).exists) return;
+      final game = await tx.get(_games.doc(gameId));
+      tx.set(ref, {
         'name': name,
         'answers': <String, String>{},
+        'times': <String, int>{},
+        'changes': <String, int>{},
         'joinedAt': FieldValue.serverTimestamp(),
+        'joinedRound': (game.data()?['round'] as num?)?.toInt() ?? 1,
       });
-    }
+    });
   }
 
-  /// Records (or changes) the player's pick for [round]. Rejected by the
-  /// security rules once the admin has revealed that round.
-  Future<void> submitAnswer(String gameId, String uid, int round, Answer answer) =>
-      _players(gameId).doc(uid).update({'answers.$round': answer.name});
+  /// Records (or changes) the player's pick for [round] with the stopwatch
+  /// time since the round began on their screen, and how many times they have
+  /// switched their pick this round. Rejected by the security rules before
+  /// the round begins and once the admin has revealed it.
+  Future<void> submitAnswer(
+    String gameId,
+    String uid,
+    int round,
+    Answer answer, {
+    required int elapsedMs,
+    required int changes,
+  }) =>
+      _players(gameId).doc(uid).update({
+        'answers.$round': answer.name,
+        'times.$round': elapsedMs,
+        'changes.$round': changes,
+      });
 
   /// Removes the player from the game, so they drop off the scoreboard and the
   /// final leaderboard.
@@ -62,6 +87,9 @@ class GameService {
     if (gameId != null) await removePlayer(gameId, uid);
   }
 
+  Future<void> setBeginEachRound(bool value) =>
+      _meta.set({'beginEachRound': value}, SetOptions(merge: true));
+
   Future<void> startGame() async {
     final ref = _games.doc();
     final batch = _db.batch()
@@ -69,21 +97,41 @@ class GameService {
         'round': 1,
         'status': 'active',
         'results': <String, String>{},
+        'roundStarted': !await _beginEachRoundNow(),
         'startedAt': FieldValue.serverTimestamp(),
       })
-      ..set(_meta, {'currentGameId': ref.id});
+      ..set(_meta, {'currentGameId': ref.id}, SetOptions(merge: true));
     await batch.commit();
   }
 
+  /// Opens [round] for answers when rounds are begun manually.
+  Future<void> beginRound(String gameId, int round) {
+    final ref = _games.doc(gameId);
+    return _db.runTransaction((tx) async {
+      final data = (await tx.get(ref)).data();
+      if (data?['round'] != round || data?['status'] != 'active') return;
+      if (data?['roundStarted'] != false) return;
+      tx.update(ref, {'roundStarted': true});
+    });
+  }
+
   /// Sets the correct answer for [round] and moves the game to the next round.
+  /// The next round waits for [beginRound] if the begin-each-round setting is
+  /// on at this moment, which is why toggling it takes effect next round.
   /// A transaction guards against double clicks resolving two rounds at once.
   Future<void> revealAnswer(String gameId, int round, Answer answer) {
     final ref = _games.doc(gameId);
     return _db.runTransaction((tx) async {
       final snap = await tx.get(ref);
+      final meta = await tx.get(_meta);
       final current = (snap.data()?['round'] as num?)?.toInt();
       if (current != round || snap.data()?['status'] != 'active') return;
-      tx.update(ref, {'results.$round': answer.name, 'round': round + 1});
+      if (snap.data()?['roundStarted'] == false) return;
+      tx.update(ref, {
+        'results.$round': answer.name,
+        'round': round + 1,
+        'roundStarted': meta.data()?['beginEachRound'] != true,
+      });
     });
   }
 

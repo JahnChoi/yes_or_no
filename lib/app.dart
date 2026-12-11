@@ -11,6 +11,7 @@ import 'services/auth_service.dart';
 import 'services/game_service.dart';
 import 'theme.dart';
 import 'widgets/admin_badge.dart';
+import 'widgets/begin_mode_switch.dart';
 import 'widgets/remove_player_button.dart';
 
 class YesOrNoApp extends StatelessWidget {
@@ -204,6 +205,32 @@ class GameSession extends StatefulWidget {
 class _GameSessionState extends State<GameSession> {
   late final Stream<String?> _gameId = widget.games.currentGameId();
 
+  /// Admin only: live value of the begin-each-round setting.
+  StreamSubscription<bool>? _beginSub;
+  bool _beginEachRound = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isAdmin) {
+      _beginSub = widget.games
+          .beginEachRound()
+          .listen((v) => setState(() => _beginEachRound = v), onError: (Object _) {});
+    }
+  }
+
+  @override
+  void dispose() {
+    _beginSub?.cancel();
+    super.dispose();
+  }
+
+  ValueChanged<bool>? get _setBeginEachRound => widget.isAdmin
+      ? (v) => widget.games
+          .setBeginEachRound(v)
+          .catchError((Object e) => showMessage('Could not change the setting: $e'))
+      : null;
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<String?>(
@@ -218,12 +245,16 @@ class _GameSessionState extends State<GameSession> {
             onStart: widget.games.startGame,
             onAdminLogin: widget.onAdminLogin,
             onSignOut: widget.onSignOut,
+            beginEachRound: _beginEachRound,
+            onBeginEachRoundChanged: _setBeginEachRound,
           );
         }
         return _GameView(
           key: ValueKey(id),
           gameId: id,
           session: widget,
+          beginEachRound: _beginEachRound,
+          onBeginEachRoundChanged: _setBeginEachRound,
         );
       },
     );
@@ -231,10 +262,18 @@ class _GameSessionState extends State<GameSession> {
 }
 
 class _GameView extends StatefulWidget {
-  const _GameView({super.key, required this.gameId, required this.session});
+  const _GameView({
+    super.key,
+    required this.gameId,
+    required this.session,
+    required this.beginEachRound,
+    required this.onBeginEachRoundChanged,
+  });
 
   final String gameId;
   final GameSession session;
+  final bool beginEachRound;
+  final ValueChanged<bool>? onBeginEachRoundChanged;
 
   @override
   State<_GameView> createState() => _GameViewState();
@@ -309,6 +348,8 @@ class _GameViewState extends State<_GameView> {
         onStart: games.startGame,
         onAdminLogin: s.onAdminLogin,
         onSignOut: _leave,
+        beginEachRound: widget.beginEachRound,
+        onBeginEachRoundChanged: widget.onBeginEachRoundChanged,
       );
     }
 
@@ -321,6 +362,8 @@ class _GameViewState extends State<_GameView> {
         onNewGame: games.startGame,
         onSignOut: _leave,
         onRemovePlayer: _removePlayer,
+        beginEachRound: widget.beginEachRound,
+        onBeginEachRoundChanged: widget.onBeginEachRoundChanged,
       );
     }
 
@@ -329,13 +372,17 @@ class _GameViewState extends State<_GameView> {
       players: _players,
       myUid: s.uid,
       isAdmin: s.isAdmin,
-      onAnswer: (answer) => s.isAdmin
+      onAnswer: (answer, timing) => s.isAdmin || timing == null
           ? games.revealAnswer(widget.gameId, game.round, answer)
-          : games.submitAnswer(widget.gameId, s.uid, game.round, answer),
+          : games.submitAnswer(widget.gameId, s.uid, game.round, answer,
+              elapsedMs: timing.elapsedMs, changes: timing.changes),
       onEndGame: () => games.endGame(widget.gameId),
       onAdminLogin: s.onAdminLogin,
       onSignOut: _leave,
       onRemovePlayer: _removePlayer,
+      onBeginRound: s.isAdmin ? () => games.beginRound(widget.gameId, game.round) : null,
+      beginEachRound: widget.beginEachRound,
+      onBeginEachRoundChanged: widget.onBeginEachRoundChanged,
     );
   }
 }
@@ -362,12 +409,16 @@ class _NoGameScreen extends StatefulWidget {
     required this.onStart,
     required this.onAdminLogin,
     required this.onSignOut,
+    this.beginEachRound = false,
+    this.onBeginEachRoundChanged,
   });
 
   final bool isAdmin;
   final Future<void> Function() onStart;
   final VoidCallback onAdminLogin;
   final VoidCallback onSignOut;
+  final bool beginEachRound;
+  final ValueChanged<bool>? onBeginEachRoundChanged;
 
   @override
   State<_NoGameScreen> createState() => _NoGameScreenState();
@@ -401,6 +452,11 @@ class _NoGameScreenState extends State<_NoGameScreen> {
                   if (widget.isAdmin) ...[
                     const AdminBadge(),
                     const SizedBox(height: 24),
+                    BeginModeSwitch(
+                      value: widget.beginEachRound,
+                      onChanged: widget.onBeginEachRoundChanged,
+                    ),
+                    const SizedBox(height: 12),
                     SizedBox(
                       height: 56,
                       child: FilledButton.icon(

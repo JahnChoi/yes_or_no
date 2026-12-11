@@ -73,12 +73,23 @@ class Scoreboard extends StatelessWidget {
                                     style: text.bodyMedium?.copyWith(color: AppColors.muted)),
                               ),
                               Expanded(
-                                child: Text(
-                                  isMe ? '${s.player.name} (you)' : s.player.name,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: text.bodyLarge?.copyWith(
-                                    fontWeight: isMe ? FontWeight.bold : FontWeight.normal,
-                                  ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      isMe ? '${s.player.name} (you)' : s.player.name,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: text.bodyLarge?.copyWith(
+                                        fontWeight: isMe ? FontWeight.bold : FontWeight.normal,
+                                      ),
+                                    ),
+                                    Text(
+                                      s.avgMs == null
+                                          ? 'avg —'
+                                          : 'avg ${formatSeconds(s.avgMs!)}',
+                                      style: text.bodySmall?.copyWith(color: AppColors.muted),
+                                    ),
+                                  ],
                                 ),
                               ),
                               if (showAnswered)

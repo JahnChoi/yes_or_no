@@ -6,8 +6,12 @@ import '../models.dart';
 import '../theme.dart';
 import '../widgets/admin_badge.dart';
 import '../widgets/answer_button.dart';
+import '../widgets/begin_mode_switch.dart';
 import '../widgets/remove_player_button.dart';
 import '../widgets/scoreboard.dart';
+
+/// A player's stopwatch reading and switch count for one answer.
+typedef AnswerTiming = ({int elapsedMs, int changes});
 
 class GameScreen extends StatefulWidget {
   const GameScreen({
@@ -21,6 +25,9 @@ class GameScreen extends StatefulWidget {
     required this.onAdminLogin,
     required this.onSignOut,
     this.onRemovePlayer,
+    this.onBeginRound,
+    this.beginEachRound = false,
+    this.onBeginEachRoundChanged,
   });
 
   final Game game;
@@ -28,14 +35,22 @@ class GameScreen extends StatefulWidget {
   final String myUid;
   final bool isAdmin;
 
-  /// Player: submit a pick. Admin: reveal the correct answer.
-  final Future<void> Function(Answer answer) onAnswer;
+  /// Player: submit a pick with its [AnswerTiming]. Admin: reveal the correct
+  /// answer (timing is null).
+  final Future<void> Function(Answer answer, AnswerTiming? timing) onAnswer;
   final Future<void> Function() onEndGame;
   final VoidCallback onAdminLogin;
   final VoidCallback onSignOut;
 
   /// Admin only: removes a player from the game.
   final RemovePlayer? onRemovePlayer;
+
+  /// Admin only: opens the current round when rounds are begun manually.
+  final Future<void> Function()? onBeginRound;
+
+  /// Admin only: the begin-each-round setting and its toggle.
+  final bool beginEachRound;
+  final ValueChanged<bool>? onBeginEachRoundChanged;
 
   @override
   State<GameScreen> createState() => _GameScreenState();
@@ -47,11 +62,41 @@ class _GameScreenState extends State<GameScreen> {
   Timer? _feedbackTimer;
   bool _busy = false;
 
+  /// Time to answer: runs from the moment the current round becomes clickable
+  /// on this screen.
+  final Stopwatch _clock = Stopwatch();
+  int? _clockRound;
+
+  /// This player's last saved pick and switch count for [_savedRound], kept
+  /// locally so a quick second tap never uses a stale copy of their doc.
+  int? _savedRound;
+  Answer? _savedPick;
+  int _savedChanges = 0;
+
   Player? get _me {
     for (final p in widget.players) {
       if (p.uid == widget.myUid) return p;
     }
     return null;
+  }
+
+  /// The round is open (begun) and no result overlay is covering the buttons.
+  bool get _clickable =>
+      widget.game.isActive && widget.game.roundStarted && _feedbackRound == null;
+
+  void _syncClock() {
+    if (_clickable && _clockRound != widget.game.round) {
+      _clockRound = widget.game.round;
+      _clock
+        ..reset()
+        ..start();
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _syncClock();
   }
 
   @override
@@ -62,6 +107,7 @@ class _GameScreenState extends State<GameScreen> {
       final resolved = widget.game.round - 1;
       if (widget.game.results.containsKey(resolved)) _showFeedback(resolved);
     }
+    _syncClock();
   }
 
   void _showFeedback(int round) {
@@ -72,7 +118,9 @@ class _GameScreenState extends State<GameScreen> {
 
   void _hideFeedback() {
     _feedbackTimer?.cancel();
-    if (mounted) setState(() => _feedbackRound = null);
+    if (!mounted) return;
+    setState(() => _feedbackRound = null);
+    _syncClock();
   }
 
   @override
@@ -81,18 +129,42 @@ class _GameScreenState extends State<GameScreen> {
     super.dispose();
   }
 
-  Future<void> _press(Answer answer) async {
+  Future<void> _run(Future<void> Function() action, String Function(Object e) error) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await widget.onAnswer(answer);
+      await action();
     } catch (e) {
-      showMessage(widget.isAdmin
-          ? 'Could not set the answer: $e'
-          : 'Too late — that round is already over.');
+      showMessage(error(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  void _press(Answer answer) {
+    if (widget.isAdmin) {
+      _run(() => widget.onAnswer(answer, null), (e) => 'Could not set the answer: $e');
+      return;
+    }
+    final round = widget.game.round;
+    final me = _me;
+    final saved = _savedRound == round;
+    final current = saved ? _savedPick : me?.answers[round];
+    if (current == answer) return; // same pick again: nothing changes
+    final previousChanges = saved ? _savedChanges : (me?.changes[round] ?? 0);
+    final timing = (
+      elapsedMs: _clock.elapsedMilliseconds,
+      changes: current == null ? 0 : previousChanges + 1,
+    );
+    _run(() async {
+      await widget.onAnswer(answer, timing);
+      _savedRound = round;
+      _savedPick = answer;
+      _savedChanges = timing.changes;
+    },
+        (e) => widget.game.round != round
+            ? 'Too late — that round is already over.'
+            : 'Could not save your answer: $e');
   }
 
   Future<void> _confirmEnd() async {
@@ -119,7 +191,11 @@ class _GameScreenState extends State<GameScreen> {
   @override
   Widget build(BuildContext context) {
     final game = widget.game;
-    final myPick = widget.isAdmin ? null : _me?.answers[game.round];
+    final me = _me;
+    final myPick = widget.isAdmin
+        ? null
+        : (_savedRound == game.round ? _savedPick : me?.answers[game.round]);
+    final enabled = !_busy && (widget.isAdmin ? game.roundStarted : _clickable);
 
     final buttons = Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -129,7 +205,7 @@ class _GameScreenState extends State<GameScreen> {
             label: 'YES',
             color: AppColors.yes,
             selected: myPick == Answer.yes,
-            onPressed: _busy ? null : () => _press(Answer.yes),
+            onPressed: enabled ? () => _press(Answer.yes) : null,
           ),
         ),
         const SizedBox(width: 20),
@@ -138,11 +214,61 @@ class _GameScreenState extends State<GameScreen> {
             label: 'NO',
             color: AppColors.no,
             selected: myPick == Answer.no,
-            onPressed: _busy ? null : () => _press(Answer.no),
+            onPressed: enabled ? () => _press(Answer.no) : null,
           ),
         ),
       ],
     );
+
+    final answerArea = game.roundStarted
+        ? buttons
+        : Stack(
+            fit: StackFit.expand,
+            children: [
+              buttons,
+              Center(
+                child: widget.isAdmin
+                    ? SizedBox(
+                        height: 72,
+                        child: FilledButton.icon(
+                          onPressed: _busy || widget.onBeginRound == null
+                              ? null
+                              : () => _run(widget.onBeginRound!,
+                                  (e) => 'Could not begin the round: $e'),
+                          icon: const Icon(Icons.play_arrow_rounded, size: 36),
+                          label: Text('Begin Round ${game.round}',
+                              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppColors.admin,
+                            foregroundColor: Colors.black,
+                            padding: const EdgeInsets.symmetric(horizontal: 32),
+                          ),
+                        ),
+                      )
+                    : Card(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const SizedBox.square(
+                                dimension: 22,
+                                child: CircularProgressIndicator(strokeWidth: 2.5),
+                              ),
+                              const SizedBox(width: 16),
+                              Flexible(
+                                child: Text(
+                                  'Waiting for the admin to begin round ${game.round}…',
+                                  style: Theme.of(context).textTheme.titleMedium,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+              ),
+            ],
+          );
 
     final scoreboard = Scoreboard(
       game: game,
@@ -164,10 +290,12 @@ class _GameScreenState extends State<GameScreen> {
                   _TopBar(
                     game: game,
                     isAdmin: widget.isAdmin,
-                    playerName: _me?.name,
+                    playerName: me?.name,
                     answeredCount:
                         widget.players.where((p) => p.answers.containsKey(game.round)).length,
                     playerCount: widget.players.length,
+                    beginEachRound: widget.beginEachRound,
+                    onBeginEachRoundChanged: widget.onBeginEachRoundChanged,
                     onEndGame: _confirmEnd,
                     onAdminLogin: widget.onAdminLogin,
                     onSignOut: widget.onSignOut,
@@ -179,15 +307,15 @@ class _GameScreenState extends State<GameScreen> {
                           ? Row(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Expanded(child: buttons),
+                                Expanded(child: answerArea),
                                 const SizedBox(width: 20),
-                                SizedBox(width: 300, child: scoreboard),
+                                SizedBox(width: 320, child: scoreboard),
                               ],
                             )
                           : Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Expanded(flex: 3, child: buttons),
+                                Expanded(flex: 3, child: answerArea),
                                 const SizedBox(height: 16),
                                 Expanded(flex: 2, child: scoreboard),
                               ],
@@ -202,7 +330,9 @@ class _GameScreenState extends State<GameScreen> {
                 child: _FeedbackOverlay(
                   round: round,
                   correct: game.results[round]!,
-                  myAnswer: widget.isAdmin ? null : _me?.answers[round],
+                  myAnswer: widget.isAdmin ? null : me?.answers[round],
+                  myMs: me?.times[round],
+                  myChanges: me?.changes[round] ?? 0,
                   isAdmin: widget.isAdmin,
                   correctCount: widget.players
                       .where((p) => p.answers[round] == game.results[round])
@@ -225,6 +355,8 @@ class _TopBar extends StatelessWidget {
     required this.playerName,
     required this.answeredCount,
     required this.playerCount,
+    required this.beginEachRound,
+    required this.onBeginEachRoundChanged,
     required this.onEndGame,
     required this.onAdminLogin,
     required this.onSignOut,
@@ -235,6 +367,8 @@ class _TopBar extends StatelessWidget {
   final String? playerName;
   final int answeredCount;
   final int playerCount;
+  final bool beginEachRound;
+  final ValueChanged<bool>? onBeginEachRoundChanged;
   final VoidCallback onEndGame;
   final VoidCallback onAdminLogin;
   final VoidCallback onSignOut;
@@ -256,7 +390,10 @@ class _TopBar extends StatelessWidget {
                 style: text.displaySmall?.copyWith(fontWeight: FontWeight.w800)),
             if (isAdmin) const AdminBadge(),
             if (isAdmin)
-              Text('$answeredCount / $playerCount answered',
+              Text(
+                  game.roundStarted
+                      ? '$answeredCount / $playerCount answered'
+                      : 'Waiting to begin',
                   style: text.bodyLarge?.copyWith(color: AppColors.muted)),
           ],
         ),
@@ -264,7 +401,8 @@ class _TopBar extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           spacing: 8,
           children: [
-            if (isAdmin)
+            if (isAdmin) ...[
+              BeginModeSwitch(value: beginEachRound, onChanged: onBeginEachRoundChanged),
               FilledButton.icon(
                 onPressed: onEndGame,
                 icon: const Icon(Icons.flag_rounded),
@@ -273,8 +411,8 @@ class _TopBar extends StatelessWidget {
                   backgroundColor: AppColors.admin,
                   foregroundColor: Colors.black,
                 ),
-              )
-            else ...[
+              ),
+            ] else ...[
               if (playerName != null)
                 Chip(avatar: const Icon(Icons.person, size: 18), label: Text(playerName!)),
               AdminLoginButton(onPressed: onAdminLogin),
@@ -296,6 +434,8 @@ class _FeedbackOverlay extends StatelessWidget {
     required this.round,
     required this.correct,
     required this.myAnswer,
+    required this.myMs,
+    required this.myChanges,
     required this.isAdmin,
     required this.correctCount,
     required this.playerCount,
@@ -305,6 +445,8 @@ class _FeedbackOverlay extends StatelessWidget {
   final int round;
   final Answer correct;
   final Answer? myAnswer;
+  final int? myMs;
+  final int myChanges;
   final bool isAdmin;
   final int correctCount;
   final int playerCount;
@@ -325,6 +467,10 @@ class _FeedbackOverlay extends StatelessWidget {
     final subtitle = isAdmin
         ? '$correctCount of $playerCount players got it right'
         : 'The answer was ${correct.label}';
+    final timing = !isAdmin && myAnswer != null && myMs != null
+        ? 'Answered in ${formatSeconds(myMs!)}'
+            '${myChanges > 0 ? ' · $myChanges answer change${myChanges == 1 ? '' : 's'}' : ''}'
+        : null;
 
     return GestureDetector(
       onTap: onDismiss,
@@ -354,6 +500,10 @@ class _FeedbackOverlay extends StatelessWidget {
                         fontSize: 72, fontWeight: FontWeight.w900, color: Colors.white)),
                 const SizedBox(height: 8),
                 Text(subtitle, style: const TextStyle(fontSize: 24, color: Colors.white)),
+                if (timing != null) ...[
+                  const SizedBox(height: 8),
+                  Text(timing, style: const TextStyle(fontSize: 20, color: Colors.white70)),
+                ],
               ],
             ),
           ),

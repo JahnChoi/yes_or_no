@@ -10,9 +10,11 @@ A real-time party game: everyone guesses YES or NO, the admin's pick is the righ
 - **Admin** signs in with Google via the small *Admin Login* button. Only Google accounts listed in the Firestore `admins` collection get admin rights. The admin's YES/NO press resolves the round: every player instantly sees *Correct!* / *Wrong* / *No answer*, scores update and the round counter advances.
 - **Leave** removes a player from the scoreboard (or the final leaderboard) and deletes their name and anonymous account.
 - **Remove player** (admin only, person icon on each scoreboard/leaderboard row) clears out players who closed their tab without leaving; if their tab is still open they're sent back to name entry. A player who switches to admin is removed from the game automatically.
+- **Begin each round** (admin switch, on the game screen and before a game): when on, every round waits until the admin clicks **Begin Round N**; players see *Waiting for the admin to begin…* and can't answer yet. Flipping it mid-game takes effect from the next round.
+- **Answer timing:** each player's time to answer is measured on their own device, from the moment the round becomes clickable on their screen to their latest pick, to the millisecond. Changing a pick counts as an **answer change** and resets the time to the new pick.
 - **End Game** (admin only) sends everyone to the final leaderboard with the total rounds played. The admin can start a new game from there; players rejoin automatically.
 
-Scores are not stored; each is the count of rounds where a player's answer matched the admin's.
+Scores are not stored; each is the count of rounds where a player's answer matched the admin's. The leaderboard ranks by correct answers, then by faster average time. Each row shows the average time, unanswered rounds (since the player joined) and total answer changes, and expands to show per-round pick, time and changes.
 
 ## Firestore
 
@@ -20,11 +22,11 @@ Scores are not stored; each is the count of rounds where a player's answer match
 | --- | --- |
 | `admins/{email}` | Admin allowlist (doc ID = Google account email) |
 | `users/{uid}` | `{ name }` |
-| `meta/state` | `{ currentGameId }` |
-| `games/{id}` | `{ round, status, results: { "<round>": "yes" \| "no" } }` |
-| `games/{id}/players/{uid}` | `{ name, answers: { "<round>": "yes" \| "no" }, joinedAt }` |
+| `meta/state` | `{ currentGameId, beginEachRound }` |
+| `games/{id}` | `{ round, status, roundStarted, results: { "<round>": "yes" \| "no" } }` |
+| `games/{id}/players/{uid}` | `{ name, answers: { "<round>": "yes" \| "no" }, times: { "<round>": ms }, changes: { "<round>": n }, joinedAt, joinedRound }` |
 
-Security rules live in [`firestore.rules`](firestore.rules). Players can only answer the game's current round, so answers lock the moment the admin reveals.
+Security rules live in [`firestore.rules`](firestore.rules). Players can only answer the game's current round, and only once it has begun, so answers lock the moment the admin reveals. Times must be whole milliseconds (0–1 h), and the change counter must start at 0 and go up by exactly 1 per switch. Times come from the player's browser, so a determined player could fake theirs.
 
 ### Adding an admin
 

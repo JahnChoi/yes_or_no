@@ -66,22 +66,44 @@ service cloud.firestore {
         allow create: if signedIn()
           && request.auth.uid == uid
           && game().status == 'active'
-          && request.resource.data.keys().hasOnly(['name', 'answers', 'joinedAt'])
+          && request.resource.data.keys()
+               .hasOnly(['name', 'answers', 'times', 'changes', 'joinedAt', 'joinedRound'])
           && validName(request.resource.data.name)
           && request.resource.data.answers == {}
-          && request.resource.data.joinedAt == request.time;
+          && request.resource.data.get('times', {}) == {}
+          && request.resource.data.get('changes', {}) == {}
+          && request.resource.data.joinedAt == request.time
+          && request.resource.data.joinedRound == game().round;
 
-        allow update: if signedIn()
-          && request.auth.uid == uid
-          && game().status == 'active'
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'answers'])
-          && validName(request.resource.data.name)
-          && request.resource.data.answers.diff(resource.data.answers).affectedKeys()
-               .hasOnly([string(game().round)])
-          && (
-            !(string(game().round) in request.resource.data.answers)
-            || request.resource.data.answers[string(game().round)] in ['yes', 'no']
-          );
+        // An answer for the current round, once the admin has begun it:
+        //   times[r]   = ms on the player's stopwatch from round start to this answer
+        //   changes[r] = 0 for the first pick, +1 each time the pick switches
+        // Older docs without times/changes are read with empty defaults.
+        function validAnswerUpdate() {
+          let g = game();
+          let r = string(g.round);
+          let oldAnswers = resource.data.get('answers', {});
+          let oldChanges = resource.data.get('changes', {});
+          let neu = request.resource.data;
+          let neuTimes = neu.get('times', {});
+          let neuChanges = neu.get('changes', {});
+          return g.status == 'active'
+            && g.get('roundStarted', true) == true
+            && neu.diff(resource.data).affectedKeys().hasOnly(['answers', 'times', 'changes'])
+            && neu.answers.diff(oldAnswers).affectedKeys().hasOnly([r])
+            && neuTimes.diff(resource.data.get('times', {})).affectedKeys().hasOnly([r])
+            && neuChanges.diff(oldChanges).affectedKeys().hasOnly([r])
+            && neu.answers.get(r, '') in ['yes', 'no']
+            && neuTimes.get(r, -1) is int
+            && neuTimes.get(r, -1) >= 0
+            && neuTimes.get(r, -1) <= 3600000
+            && (r in oldAnswers
+                  ? neu.answers[r] != oldAnswers[r]
+                      && neuChanges.get(r, -1) == oldChanges.get(r, 0) + 1
+                  : neuChanges.get(r, -1) == 0);
+        }
+
+        allow update: if signedIn() && request.auth.uid == uid && validAnswerUpdate();
 
         // Leaving removes a player from the scoreboard and the final leaderboard.
         allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);

@@ -69,11 +69,26 @@ test('players save only their own name', async () => {
   await assertFails(setDoc(doc(player(), 'users', 'p1'), { name: 'Sam', admin: true }));
 });
 
-test('joining: own doc, empty answers, active game only', async () => {
-  const fresh = { name: 'Alex', answers: {}, joinedAt: serverTimestamp() };
+// One answer write as the app sends it.
+const answer = (round, pick, ms, changes) => ({
+  [`answers.${round}`]: pick,
+  [`times.${round}`]: ms,
+  [`changes.${round}`]: changes,
+});
+
+test('joining: own doc, empty maps, current round, active game only', async () => {
+  const fresh = {
+    name: 'Alex', answers: {}, times: {}, changes: {}, joinedAt: serverTimestamp(), joinedRound: 2,
+  };
   await assertFails(setDoc(doc(player('p2'), 'games/g1/players', 'p3'), fresh));
   await assertFails(
     setDoc(doc(player('p2'), 'games/g1/players', 'p2'), { ...fresh, answers: { 1: 'yes' } }),
+  );
+  await assertFails(
+    setDoc(doc(player('p2'), 'games/g1/players', 'p2'), { ...fresh, joinedRound: 1 }),
+  );
+  await assertFails(
+    setDoc(doc(player('p2'), 'games/g1/players', 'p2'), { ...fresh, times: { 2: 5 } }),
   );
   await assertSucceeds(setDoc(doc(player('p2'), 'games/g1/players', 'p2'), fresh));
 
@@ -85,13 +100,51 @@ test('joining: own doc, empty answers, active game only', async () => {
 
 test('answers: only the current round, only yes/no, only own doc', async () => {
   const mine = doc(player(), 'games/g1/players', 'p1');
-  await assertSucceeds(updateDoc(mine, { 'answers.2': 'no' }));
-  await assertSucceeds(updateDoc(mine, { 'answers.2': 'yes' })); // may change pick
-  await assertFails(updateDoc(mine, { 'answers.1': 'no' })); // rewrite a past round
-  await assertFails(updateDoc(mine, { 'answers.3': 'no' })); // pre-answer a future round
-  await assertFails(updateDoc(mine, { 'answers.2': 'maybe' }));
-  await assertFails(updateDoc(mine, { score: 99 }));
-  await assertFails(updateDoc(doc(player('p2'), 'games/g1/players', 'p1'), { 'answers.2': 'no' }));
+  await assertFails(updateDoc(mine, answer(1, 'no', 900, 0))); // rewrite a past round
+  await assertFails(updateDoc(mine, answer(3, 'no', 900, 0))); // pre-answer a future round
+  await assertFails(updateDoc(mine, answer(2, 'maybe', 900, 0)));
+  await assertFails(updateDoc(mine, { 'answers.2': 'no' })); // time and counter are required
+  await assertFails(updateDoc(mine, { ...answer(2, 'no', 900, 0), score: 99 }));
+  await assertFails(updateDoc(doc(player('p2'), 'games/g1/players', 'p1'), answer(2, 'no', 900, 0)));
+  await assertSucceeds(updateDoc(mine, answer(2, 'no', 900, 0)));
+});
+
+test('time to answer: whole non-negative milliseconds up to an hour', async () => {
+  const mine = doc(player(), 'games/g1/players', 'p1');
+  await assertFails(updateDoc(mine, answer(2, 'no', -1, 0)));
+  await assertFails(updateDoc(mine, answer(2, 'no', 1.5, 0)));
+  await assertFails(updateDoc(mine, answer(2, 'no', '900', 0)));
+  await assertFails(updateDoc(mine, answer(2, 'no', 3600001, 0)));
+  await assertSucceeds(updateDoc(mine, answer(2, 'no', 0, 0)));
+});
+
+test('answer changes: first pick counts 0, each switch adds exactly 1', async () => {
+  const mine = doc(player(), 'games/g1/players', 'p1');
+  await assertFails(updateDoc(mine, answer(2, 'no', 900, 1))); // first pick must be 0
+  await assertSucceeds(updateDoc(mine, answer(2, 'no', 900, 0)));
+  await assertFails(updateDoc(mine, answer(2, 'no', 1200, 1))); // same pick is not a change
+  await assertFails(updateDoc(mine, answer(2, 'yes', 1200, 0))); // counter must go up
+  await assertFails(updateDoc(mine, answer(2, 'yes', 1200, 2))); // ...by exactly one
+  await assertSucceeds(updateDoc(mine, answer(2, 'yes', 1200, 1)));
+  await assertSucceeds(updateDoc(mine, answer(2, 'no', 1750, 2)));
+});
+
+test('manual rounds: no answering until the admin begins the round', async () => {
+  await env.withSecurityRulesDisabled((ctx) =>
+    updateDoc(doc(ctx.firestore(), 'games', 'g1'), { roundStarted: false }),
+  );
+  const mine = doc(player(), 'games/g1/players', 'p1');
+  await assertFails(updateDoc(mine, answer(2, 'no', 900, 0)));
+  await assertFails(updateDoc(doc(player(), 'games', 'g1'), { roundStarted: true }));
+  await assertSucceeds(updateDoc(doc(admin(), 'games', 'g1'), { roundStarted: true }));
+  await assertSucceeds(updateDoc(mine, answer(2, 'no', 900, 0)));
+});
+
+test('only admins change the begin-each-round setting', async () => {
+  await assertFails(setDoc(doc(player(), 'meta', 'state'), { beginEachRound: true }));
+  await assertSucceeds(
+    setDoc(doc(admin(), 'meta', 'state'), { beginEachRound: true }, { merge: true }),
+  );
 });
 
 test('leaving: players delete only their own records, in any game state', async () => {
@@ -120,6 +173,6 @@ test('admin removal: admins delete any player and name; others cannot', async ()
 
 test('answers lock once the admin reveals the round', async () => {
   await assertSucceeds(updateDoc(doc(admin(), 'games', 'g1'), { 'results.2': 'no', round: 3 }));
-  await assertFails(updateDoc(doc(player(), 'games/g1/players', 'p1'), { 'answers.2': 'no' }));
-  await assertSucceeds(updateDoc(doc(player(), 'games/g1/players', 'p1'), { 'answers.3': 'no' }));
+  await assertFails(updateDoc(doc(player(), 'games/g1/players', 'p1'), answer(2, 'no', 900, 0)));
+  await assertSucceeds(updateDoc(doc(player(), 'games/g1/players', 'p1'), answer(3, 'no', 900, 0)));
 });
