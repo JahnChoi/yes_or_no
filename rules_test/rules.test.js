@@ -6,7 +6,7 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 
 const ADMIN_EMAIL = 'admin@example.com';
 let env;
@@ -92,6 +92,20 @@ test('answers: only the current round, only yes/no, only own doc', async () => {
   await assertFails(updateDoc(mine, { 'answers.2': 'maybe' }));
   await assertFails(updateDoc(mine, { score: 99 }));
   await assertFails(updateDoc(doc(player('p2'), 'games/g1/players', 'p1'), { 'answers.2': 'no' }));
+});
+
+test('leaving: players delete only their own records, in any game state', async () => {
+  await env.withSecurityRulesDisabled((ctx) =>
+    setDoc(doc(ctx.firestore(), 'users', 'p1'), { name: 'Sam' }),
+  );
+  await assertFails(deleteDoc(doc(player('p2'), 'games/g1/players', 'p1')));
+  await assertFails(deleteDoc(doc(player('p2'), 'users', 'p1')));
+
+  await env.withSecurityRulesDisabled((ctx) =>
+    updateDoc(doc(ctx.firestore(), 'games', 'g1'), { status: 'ended' }),
+  );
+  await assertSucceeds(deleteDoc(doc(player(), 'games/g1/players', 'p1')));
+  await assertSucceeds(deleteDoc(doc(player(), 'users', 'p1')));
 });
 
 test('answers lock once the admin reveals the round', async () => {

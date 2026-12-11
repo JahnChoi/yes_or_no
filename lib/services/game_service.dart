@@ -43,6 +43,10 @@ class GameService {
   Future<void> submitAnswer(String gameId, String uid, int round, Answer answer) =>
       _players(gameId).doc(uid).update({'answers.$round': answer.name});
 
+  /// Removes the player from the game, so they drop off the scoreboard and the
+  /// final leaderboard.
+  Future<void> leaveGame(String gameId, String uid) => _players(gameId).doc(uid).delete();
+
   // ---- Admin actions --------------------------------------------------------
 
   Future<void> startGame() async {

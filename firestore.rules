@@ -42,7 +42,8 @@ service cloud.firestore {
         && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['name'])
         && validName(request.resource.data.name);
-      allow delete: if false;
+      // A player who leaves deletes their own name.
+      allow delete: if signedIn() && request.auth.uid == uid;
     }
 
     match /meta/{doc} {
@@ -81,7 +82,8 @@ service cloud.firestore {
             || request.resource.data.answers[string(game().round)] in ['yes', 'no']
           );
 
-        allow delete: if isAdmin();
+        // Leaving removes a player from the scoreboard and the final leaderboard.
+        allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
       }
     }
   }

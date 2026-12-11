@@ -62,4 +62,22 @@ class AuthService {
   }
 
   Future<void> signOut() => _auth.signOut();
+
+  /// Signs a player out for good: deletes their saved name and their
+  /// anonymous account (which also signs them out).
+  Future<void> leaveAsPlayer() async {
+    final user = _auth.currentUser;
+    if (user == null) return;
+    if (!user.isAnonymous) return _auth.signOut();
+    try {
+      await _userDoc(user.uid).delete();
+    } on FirebaseException {
+      // Best effort: leaving must still sign the player out.
+    }
+    try {
+      await user.delete();
+    } on FirebaseAuthException {
+      await _auth.signOut();
+    }
+  }
 }

@@ -96,7 +96,7 @@ class AuthGate extends StatelessWidget {
                   isAdmin: false,
                   games: games,
                   onAdminLogin: _adminLogin,
-                  onSignOut: auth.signOut,
+                  onSignOut: auth.leaveAsPlayer,
                 ),
         );
       },
@@ -170,7 +170,9 @@ class GameSession extends StatefulWidget {
   final bool isAdmin;
   final GameService games;
   final VoidCallback onAdminLogin;
-  final VoidCallback onSignOut;
+
+  /// Admin: sign out. Player: delete their name and anonymous account.
+  final Future<void> Function() onSignOut;
 
   @override
   State<GameSession> createState() => _GameSessionState();
@@ -256,6 +258,20 @@ class _GameViewState extends State<_GameView> {
     super.dispose();
   }
 
+  /// Players are removed from the game (scoreboard and final leaderboard)
+  /// before their account is deleted; admins simply sign out.
+  Future<void> _leave() async {
+    if (s.isAdmin) return s.onSignOut();
+    if (!await _confirmLeave(context)) return;
+    try {
+      await games.leaveGame(widget.gameId, s.uid);
+    } catch (e) {
+      showMessage('Could not leave the game: $e');
+      return;
+    }
+    await s.onSignOut();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_error != null) return _Message(text: 'Something went wrong.\n$_error');
@@ -266,7 +282,7 @@ class _GameViewState extends State<_GameView> {
         isAdmin: s.isAdmin,
         onStart: games.startGame,
         onAdminLogin: s.onAdminLogin,
-        onSignOut: s.onSignOut,
+        onSignOut: _leave,
       );
     }
 
@@ -277,7 +293,7 @@ class _GameViewState extends State<_GameView> {
         myUid: s.uid,
         isAdmin: s.isAdmin,
         onNewGame: games.startGame,
-        onSignOut: s.onSignOut,
+        onSignOut: _leave,
       );
     }
 
@@ -291,9 +307,25 @@ class _GameViewState extends State<_GameView> {
           : games.submitAnswer(widget.gameId, s.uid, game.round, answer),
       onEndGame: () => games.endGame(widget.gameId),
       onAdminLogin: s.onAdminLogin,
-      onSignOut: s.onSignOut,
+      onSignOut: _leave,
     );
   }
+}
+
+Future<bool> _confirmLeave(BuildContext context) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Leave the game?'),
+      content: const Text("You'll be removed from the scoreboard and leaderboard, "
+          'and your score will be lost.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Stay')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Leave')),
+      ],
+    ),
+  );
+  return ok ?? false;
 }
 
 class _NoGameScreen extends StatefulWidget {
