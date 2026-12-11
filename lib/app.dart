@@ -46,6 +46,16 @@ class AuthGate extends StatelessWidget {
   final AuthService auth;
   final GameService games;
 
+  /// An admin signing out after a game has ended sends every player back to
+  /// "Waiting for the admin to start a game". Signing out still happens if
+  /// that write fails (e.g. offline).
+  Future<void> _adminSignOut() async {
+    await games.closeEndedGame().catchError((Object e) {
+      showMessage('Could not reset the players’ screens: $e');
+    });
+    await auth.signOut();
+  }
+
   Future<void> _adminLogin() async {
     try {
       final formerPlayer = await auth.signInAsAdmin();
@@ -84,7 +94,7 @@ class AuthGate extends StatelessWidget {
                     isAdmin: true,
                     games: games,
                     onAdminLogin: _adminLogin,
-                    onSignOut: auth.signOut,
+                    onSignOut: _adminSignOut,
                   )
                 : nameEntry,
           );

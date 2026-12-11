@@ -87,6 +87,20 @@ class GameService {
     if (gameId != null) await removePlayer(gameId, uid);
   }
 
+  /// Called when an admin signs out: if the current game is over (or gone),
+  /// clears the current-game pointer so every player drops back to "Waiting
+  /// for the admin to start a game" instead of staring at the old
+  /// leaderboard. A game still in progress is left alone. Done in a
+  /// transaction so a game another admin has just started is never cleared.
+  Future<void> closeEndedGame() => _db.runTransaction((tx) async {
+        final meta = await tx.get(_meta);
+        final gameId = meta.data()?['currentGameId'] as String?;
+        if (gameId == null) return;
+        final game = await tx.get(_games.doc(gameId));
+        if (game.exists && game.data()?['status'] == 'active') return;
+        tx.update(_meta, {'currentGameId': null});
+      });
+
   Future<void> setBeginEachRound(bool value) =>
       _meta.set({'beginEachRound': value}, SetOptions(merge: true));
 

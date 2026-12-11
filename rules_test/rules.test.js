@@ -147,6 +147,14 @@ test('only admins change the begin-each-round setting', async () => {
   );
 });
 
+test('only admins clear the current game pointer', async () => {
+  await env.withSecurityRulesDisabled((ctx) =>
+    setDoc(doc(ctx.firestore(), 'meta', 'state'), { currentGameId: 'g1', beginEachRound: true }),
+  );
+  await assertFails(updateDoc(doc(player(), 'meta', 'state'), { currentGameId: null }));
+  await assertSucceeds(updateDoc(doc(admin(), 'meta', 'state'), { currentGameId: null }));
+});
+
 test('leaving: players delete only their own records, in any game state', async () => {
   await env.withSecurityRulesDisabled((ctx) =>
     setDoc(doc(ctx.firestore(), 'users', 'p1'), { name: 'Sam' }),
