@@ -7,6 +7,9 @@ abstract final class AppColors {
   static const no = Color(0xFFD23C3C);
   static const admin = Color(0xFFF5B83D);
   static const muted = Color(0xFF8A8F98);
+
+  /// Name text on the scoreboard once a player has answered the round.
+  static const answeredText = Color(0xFF8BE3A5);
 }
 
 ThemeData buildDarkTheme() {

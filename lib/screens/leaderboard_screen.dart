@@ -7,6 +7,7 @@ import '../widgets/admin_badge.dart';
 import '../widgets/begin_mode_switch.dart';
 import '../widgets/confetti_rain.dart';
 import '../widgets/remove_player_button.dart';
+import '../widgets/volume_button.dart';
 
 class LeaderboardScreen extends StatefulWidget {
   const LeaderboardScreen({
@@ -20,7 +21,7 @@ class LeaderboardScreen extends StatefulWidget {
     this.onRemovePlayer,
     this.beginEachRound = false,
     this.onBeginEachRoundChanged,
-    this.onResultSound,
+    this.sounds,
   });
 
   final Game game;
@@ -37,9 +38,10 @@ class LeaderboardScreen extends StatefulWidget {
   final bool beginEachRound;
   final ValueChanged<bool>? onBeginEachRoundChanged;
 
-  /// Players only: plays the victory sound for the winner and the defeat
-  /// sound for everyone else, once, when their result is known.
-  final void Function(ResultSound)? onResultSound;
+  /// Plays the victory sound for the winning player and the defeat sound for
+  /// the other players (never the admin), once, when their result is known;
+  /// also backs the volume control. None when null.
+  final SoundPlayer? sounds;
 
   @override
   State<LeaderboardScreen> createState() => _LeaderboardScreenState();
@@ -71,12 +73,12 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   void _react() {
     final standings = standingsFor(widget.game, widget.players);
     if (_myWin(standings) != null) _celebrate = true;
-    final play = widget.onResultSound;
-    if (_soundPlayed || play == null || widget.isAdmin) return;
+    final sounds = widget.sounds;
+    if (_soundPlayed || sounds == null || widget.isAdmin) return;
     if (widget.game.roundsPlayed == 0) return;
     if (!standings.any((s) => s.player.uid == widget.myUid)) return;
     _soundPlayed = true;
-    play(_celebrate ? ResultSound.victory : ResultSound.defeat);
+    sounds.play(_celebrate ? GameSound.victory : GameSound.defeat);
   }
 
   /// This player's standing if they finished first with at least one correct
@@ -248,10 +250,16 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
             Positioned(
               top: 8,
               right: 8,
-              child: IconButton(
-                tooltip: widget.isAdmin ? 'Sign out' : 'Leave',
-                onPressed: widget.onSignOut,
-                icon: const Icon(Icons.logout_rounded),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.sounds case final s?) VolumeButton(sounds: s),
+                  IconButton(
+                    tooltip: widget.isAdmin ? 'Sign out' : 'Leave',
+                    onPressed: widget.onSignOut,
+                    icon: const Icon(Icons.logout_rounded),
+                  ),
+                ],
               ),
             ),
             if (_celebrate && !reduceMotion)

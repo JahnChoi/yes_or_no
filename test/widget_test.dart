@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yes_or_no/models.dart';
@@ -7,6 +8,34 @@ import 'package:yes_or_no/screens/name_entry_screen.dart';
 import 'package:yes_or_no/services/sounds/sounds.dart';
 import 'package:yes_or_no/theme.dart';
 import 'package:yes_or_no/widgets/confetti_rain.dart';
+import 'package:yes_or_no/widgets/scoreboard.dart';
+
+/// Records what would have been played.
+class _FakeSounds implements SoundPlayer {
+  _FakeSounds([List<GameSound>? played]) : played = played ?? [];
+
+  final List<GameSound> played;
+  final music = <String>[];
+  final _volume = ValueNotifier<double>(0.8);
+
+  @override
+  ValueListenable<double> get volume => _volume;
+
+  @override
+  void setVolume(double value) => _volume.value = value;
+
+  @override
+  void unlock() {}
+
+  @override
+  void play(GameSound sound) => played.add(sound);
+
+  @override
+  void startMusic() => music.add('start');
+
+  @override
+  void stopMusic() => music.add('stop');
+}
 
 Widget _wrap(Widget child) => MaterialApp(
       theme: buildDarkTheme(),
@@ -27,6 +56,7 @@ GameScreen _gameScreen({
   bool isAdmin = false,
   Future<void> Function(Answer, AnswerTiming?)? onAnswer,
   Future<void> Function()? onBeginRound,
+  SoundPlayer? sounds,
   Key? key,
 }) =>
     GameScreen(
@@ -41,6 +71,7 @@ GameScreen _gameScreen({
       onSignOut: () {},
       onBeginRound: onBeginRound,
       onBeginEachRoundChanged: isAdmin ? (_) {} : null,
+      sounds: sounds,
     );
 
 void main() {
@@ -309,7 +340,7 @@ void main() {
       bool admin = false,
       List<Player> list = players,
       Game game = ended,
-      List<ResultSound>? heard,
+      List<GameSound>? heard,
     }) =>
         _wrap(LeaderboardScreen(
           key: const ValueKey('board'),
@@ -319,7 +350,7 @@ void main() {
           isAdmin: admin,
           onNewGame: () async {},
           onSignOut: () {},
-          onResultSound: heard?.add,
+          sounds: heard == null ? null : _FakeSounds(heard),
         ));
 
     testWidgets('winner gets confetti and congratulations; it rains then stops', (tester) async {
@@ -386,32 +417,32 @@ void main() {
 
     testWidgets('winner hears the victory sound, others the defeat sound, once', (tester) async {
       _desktop(tester);
-      final won = <ResultSound>[], lost = <ResultSound>[];
+      final won = <GameSound>[], lost = <GameSound>[];
       await tester.pumpWidget(board(me: 'win', heard: won));
       await tester.pumpWidget(board(me: 'win', heard: won)); // a rebuild doesn't replay
       await tester.pumpAndSettle();
-      expect(won, [ResultSound.victory]);
+      expect(won, [GameSound.victory]);
 
       await tester.pumpWidget(Container());
       await tester.pumpWidget(board(me: 'lose', heard: lost));
       await tester.pumpAndSettle();
-      expect(lost, [ResultSound.defeat]);
+      expect(lost, [GameSound.defeat]);
     });
 
     testWidgets('sound waits for the player list, then plays once', (tester) async {
       _desktop(tester);
-      final heard = <ResultSound>[];
+      final heard = <GameSound>[];
       await tester.pumpWidget(board(me: 'lose', list: const [], heard: heard));
       expect(heard, isEmpty);
       await tester.pumpWidget(board(me: 'lose', heard: heard));
       await tester.pumpWidget(board(me: 'lose', heard: heard));
-      expect(heard, [ResultSound.defeat]);
+      expect(heard, [GameSound.defeat]);
     });
 
     testWidgets('no sound for the admin, a removed player, or a game with no rounds',
         (tester) async {
       _desktop(tester);
-      final heard = <ResultSound>[];
+      final heard = <GameSound>[];
       await tester.pumpWidget(board(me: 'admin', admin: true, heard: heard));
       await tester.pumpWidget(Container());
       await tester.pumpWidget(board(me: 'gone', heard: heard));
@@ -422,6 +453,122 @@ void main() {
         game: const Game(id: 'g', round: 1, isActive: false, results: {}),
       ));
       expect(heard, isEmpty);
+    });
+  });
+
+  group('round sounds and answered names', () {
+    const open = Game(id: 'g', round: 2, isActive: true, results: {1: Answer.yes});
+    const a0 = Player(uid: 'a', name: 'Ann', answers: {});
+    const b0 = Player(uid: 'b', name: 'Bo', answers: {});
+    const aYes = Player(uid: 'a', name: 'Ann', answers: {2: Answer.yes}, changes: {2: 0});
+    const aNo = Player(uid: 'a', name: 'Ann', answers: {2: Answer.no}, changes: {2: 1});
+    const bNo = Player(uid: 'b', name: 'Bo', answers: {2: Answer.no}, changes: {2: 0});
+
+    testWidgets('everyone hears a ding per new answer and another per answer change',
+        (tester) async {
+      _desktop(tester);
+      final fake = _FakeSounds();
+      Future<void> show(List<Player> ps, {Game game = open}) => tester.pumpWidget(_wrap(
+          _gameScreen(key: const ValueKey('s'), game: game, players: ps, myUid: 'x', sounds: fake)));
+
+      await show(const [aYes, b0]); // already answered when the screen opened: silent
+      expect(fake.played, isEmpty);
+      await show(const [aYes, bNo]);
+      expect(fake.played, [GameSound.answered]);
+      await show(const [aNo, bNo]);
+      expect(fake.played, [GameSound.answered, GameSound.changed]);
+      // A newcomer who arrives already answered makes no sound.
+      await show(const [aNo, bNo, Player(uid: 'c', name: 'Cy', answers: {2: Answer.yes})]);
+      expect(fake.played, hasLength(2));
+      // The next round starting (answers reset) is silent too.
+      await show(const [a0, b0], game: const Game(
+          id: 'g', round: 3, isActive: true, results: {1: Answer.yes, 2: Answer.no}));
+      await tester.pump(const Duration(seconds: 3));
+      expect(fake.played, hasLength(2));
+    });
+
+    testWidgets('music loops while a round is open and stops when it ends', (tester) async {
+      _desktop(tester);
+      final fake = _FakeSounds();
+      Future<void> show(Game game) => tester.pumpWidget(_wrap(_gameScreen(
+          key: const ValueKey('s'), game: game, players: const [a0], myUid: 'a', sounds: fake)));
+
+      await show(open);
+      expect(fake.music, ['start']);
+      await show(open); // live updates in the same round don't restart it
+      expect(fake.music, ['start']);
+
+      // The admin reveals round 2; the next round waits for Begin.
+      const waiting = Game(id: 'g', round: 3, isActive: true,
+          results: {1: Answer.yes, 2: Answer.no}, roundStarted: false);
+      await show(waiting);
+      expect(fake.music, ['start', 'stop']);
+      await tester.pump(const Duration(seconds: 3)); // result overlay goes away
+      expect(fake.music, ['start', 'stop']); // still waiting: no music
+
+      // Begin round 3: music starts again from the top.
+      await show(const Game(id: 'g', round: 3, isActive: true,
+          results: {1: Answer.yes, 2: Answer.no}));
+      expect(fake.music, ['start', 'stop', 'start']);
+
+      // Automatic rounds: reveal stops it, the next round restarts it.
+      await show(const Game(id: 'g', round: 4, isActive: true,
+          results: {1: Answer.yes, 2: Answer.no, 3: Answer.yes}));
+      expect(fake.music.last, 'stop');
+      await tester.pump(const Duration(seconds: 3));
+      expect(fake.music, ['start', 'stop', 'start', 'stop', 'start']);
+
+      // Leaving the game screen (game over / sign-out) stops it.
+      await tester.pumpWidget(Container());
+      expect(fake.music.last, 'stop');
+    });
+
+    testWidgets('answered names turn green without showing the pick', (tester) async {
+      _desktop(tester);
+      Color? fill(String uid) => (tester
+              .widget<AnimatedContainer>(find.byKey(ValueKey('name-$uid')))
+              .decoration as BoxDecoration)
+          .color;
+
+      Widget board(Game game) => _wrap(Scaffold(
+            body: SizedBox(
+              width: 320,
+              height: 400,
+              child: Scoreboard(
+                  game: game, players: const [aYes, b0], myUid: 'x', showAnswered: false),
+            ),
+          ));
+
+      await tester.pumpWidget(board(open));
+      await tester.pumpAndSettle();
+      expect(fill('a'), isNot(Colors.transparent));
+      expect(fill('b'), Colors.transparent);
+      expect(find.text('YES'), findsNothing);
+      expect(find.text('NO'), findsNothing);
+
+      // Nothing is highlighted while a round waits to begin.
+      await tester.pumpWidget(board(const Game(
+          id: 'g', round: 2, isActive: true, results: {1: Answer.yes}, roundStarted: false)));
+      await tester.pumpAndSettle();
+      expect(fill('a'), Colors.transparent);
+    });
+
+    testWidgets('volume slider adjusts all sound and can mute it', (tester) async {
+      _desktop(tester);
+      final fake = _FakeSounds();
+      await tester.pumpWidget(_wrap(_gameScreen(game: open, players: const [a0], sounds: fake)));
+      expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Music and sound volume'));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(Slider), const Offset(-400, 0));
+      await tester.pumpAndSettle();
+      expect(fake.volume.value, 0);
+      expect(find.byIcon(Icons.volume_off_rounded), findsWidgets);
+
+      await tester.tap(find.byTooltip('Unmute'));
+      await tester.pumpAndSettle();
+      expect(fake.volume.value, 0.8);
     });
   });
 }

@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
+import '../services/sounds/sounds.dart';
 import '../theme.dart';
 import '../widgets/admin_badge.dart';
 import '../widgets/answer_button.dart';
 import '../widgets/begin_mode_switch.dart';
 import '../widgets/remove_player_button.dart';
 import '../widgets/scoreboard.dart';
+import '../widgets/volume_button.dart';
 
 /// A player's stopwatch reading and switch count for one answer.
 typedef AnswerTiming = ({int elapsedMs, int changes});
@@ -28,6 +30,7 @@ class GameScreen extends StatefulWidget {
     this.onBeginRound,
     this.beginEachRound = false,
     this.onBeginEachRoundChanged,
+    this.sounds,
   });
 
   final Game game;
@@ -51,6 +54,9 @@ class GameScreen extends StatefulWidget {
   /// Admin only: the begin-each-round setting and its toggle.
   final bool beginEachRound;
   final ValueChanged<bool>? onBeginEachRoundChanged;
+
+  /// Round music, answer dings and the volume control; none when null.
+  final SoundPlayer? sounds;
 
   @override
   State<GameScreen> createState() => _GameScreenState();
@@ -93,10 +99,55 @@ class _GameScreenState extends State<GameScreen> {
     }
   }
 
+  /// The round whose music is playing, if any. The music runs while the
+  /// round is open on this screen ([_clickable]): it starts from the top when
+  /// a round begins and stops when the round ends (the result overlay), the
+  /// game ends, or this screen goes away.
+  int? _musicRound;
+
+  void _syncMusic() {
+    final sounds = widget.sounds;
+    if (sounds == null) return;
+    if (_clickable) {
+      if (_musicRound != widget.game.round) {
+        _musicRound = widget.game.round;
+        sounds.startMusic();
+      }
+    } else if (_musicRound != null) {
+      _musicRound = null;
+      sounds.stopMusic();
+    }
+  }
+
+  /// Everyone hears a ding when any player answers this round, and a
+  /// different one when a player switches answers. Only live changes count:
+  /// players already answered when this screen opened, or who just joined,
+  /// make no sound.
+  void _dingForAnswers(GameScreen old) {
+    final sounds = widget.sounds;
+    final game = widget.game;
+    if (sounds == null || !game.isActive || old.game.round != game.round) return;
+    final r = game.round;
+    final before = {for (final p in old.players) p.uid: p};
+    var answered = false, changed = false;
+    for (final p in widget.players) {
+      final b = before[p.uid];
+      if (b == null || identical(b, p)) continue;
+      if (!b.answers.containsKey(r) && p.answers.containsKey(r)) {
+        answered = true;
+      } else if ((p.changes[r] ?? 0) > (b.changes[r] ?? 0)) {
+        changed = true;
+      }
+    }
+    if (answered) sounds.play(GameSound.answered);
+    if (changed) sounds.play(GameSound.changed);
+  }
+
   @override
   void initState() {
     super.initState();
     _syncClock();
+    _syncMusic();
   }
 
   @override
@@ -108,6 +159,8 @@ class _GameScreenState extends State<GameScreen> {
       if (widget.game.results.containsKey(resolved)) _showFeedback(resolved);
     }
     _syncClock();
+    _syncMusic();
+    _dingForAnswers(old);
   }
 
   void _showFeedback(int round) {
@@ -121,11 +174,13 @@ class _GameScreenState extends State<GameScreen> {
     if (!mounted) return;
     setState(() => _feedbackRound = null);
     _syncClock();
+    _syncMusic();
   }
 
   @override
   void dispose() {
     _feedbackTimer?.cancel();
+    if (_musicRound != null) widget.sounds?.stopMusic();
     super.dispose();
   }
 
@@ -299,6 +354,7 @@ class _GameScreenState extends State<GameScreen> {
                     onEndGame: _confirmEnd,
                     onAdminLogin: widget.onAdminLogin,
                     onSignOut: widget.onSignOut,
+                    sounds: widget.sounds,
                   ),
                   const SizedBox(height: 20),
                   Expanded(
@@ -360,6 +416,7 @@ class _TopBar extends StatelessWidget {
     required this.onEndGame,
     required this.onAdminLogin,
     required this.onSignOut,
+    required this.sounds,
   });
 
   final Game game;
@@ -372,6 +429,7 @@ class _TopBar extends StatelessWidget {
   final VoidCallback onEndGame;
   final VoidCallback onAdminLogin;
   final VoidCallback onSignOut;
+  final SoundPlayer? sounds;
 
   @override
   Widget build(BuildContext context) {
@@ -417,6 +475,7 @@ class _TopBar extends StatelessWidget {
                 Chip(avatar: const Icon(Icons.person, size: 18), label: Text(playerName!)),
               AdminLoginButton(onPressed: onAdminLogin),
             ],
+            if (sounds case final s?) VolumeButton(sounds: s),
             IconButton(
               tooltip: isAdmin ? 'Sign out' : 'Leave',
               onPressed: onSignOut,

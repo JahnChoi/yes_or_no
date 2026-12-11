@@ -1,30 +1,84 @@
 import 'dart:js_interop';
 
+import 'package:flutter/foundation.dart';
 import 'package:web/web.dart' as web;
 
 import 'sounds.dart';
 
 SoundPlayer createSoundPlayer() => _WebSoundPlayer();
 
+/// Loudness of each sound at full master volume; the music sits under the
+/// effects so the dings stay audible over it.
+const _level = {
+  GameSound.victory: 0.8,
+  GameSound.defeat: 0.8,
+  GameSound.answered: 0.6,
+  GameSound.changed: 0.6,
+};
+const _musicLevel = 0.35;
+const _storageKey = 'yes_or_no.volume';
+
 class _WebSoundPlayer implements SoundPlayer {
+  _WebSoundPlayer() {
+    final saved = double.tryParse(web.window.localStorage.getItem(_storageKey) ?? '');
+    if (saved != null) _volume.value = saved.clamp(0.0, 1.0);
+    _applyVolume();
+  }
+
   // Relative URLs resolve against the page's <base href>, e.g. /yes_or_no/.
   final _audio = {
-    for (final s in ResultSound.values)
+    for (final s in GameSound.values)
       s: web.HTMLAudioElement()
         ..src = 'sounds/${s.name}.wav'
-        ..preload = 'auto'
-        ..volume = 0.8,
+        ..preload = 'auto',
   };
+  final _music = web.HTMLAudioElement()
+    ..src = 'sounds/round_music.mp3'
+    ..preload = 'auto'
+    ..loop = true;
+
+  final _volume = ValueNotifier<double>(0.8);
   bool _unlocked = false;
+  bool _musicOn = false;
+
+  Iterable<web.HTMLAudioElement> get _all => [..._audio.values, _music];
+
+  void _applyVolume() {
+    final v = _volume.value;
+    for (final e in _audio.entries) {
+      e.value.volume = _level[e.key]! * v;
+    }
+    _music.volume = _musicLevel * v;
+  }
+
+  @override
+  ValueListenable<double> get volume => _volume;
+
+  @override
+  void setVolume(double value) {
+    _volume.value = value.clamp(0.0, 1.0);
+    _applyVolume();
+    web.window.localStorage.setItem(_storageKey, '${_volume.value}');
+  }
 
   @override
   void unlock() {
     if (_unlocked) return;
     _unlocked = true;
-    for (final a in _audio.values) {
+    for (final a in _all) {
+      if (a == _music && _musicOn) {
+        // The round is already on (e.g. the page was reloaded mid-round, so
+        // the first attempt was blocked): start it for real during this tap.
+        _start(a);
+        continue;
+      }
       a.muted = true;
       a.play().toDart.then(
         (_) {
+          if (a == _music && _musicOn) {
+            a.muted = false; // the round began while priming: keep playing
+            return;
+          }
           a.pause();
           a.currentTime = 0;
           a.muted = false;
@@ -36,12 +90,28 @@ class _WebSoundPlayer implements SoundPlayer {
     }
   }
 
-  @override
-  void play(ResultSound sound) {
-    final a = _audio[sound]!;
+  void _start(web.HTMLAudioElement a) {
     a.muted = false;
     a.currentTime = 0;
     // A browser that still blocks sound just stays quiet.
     a.play().toDart.then((_) {}, onError: (Object _) {});
+  }
+
+  @override
+  void play(GameSound sound) {
+    if (_volume.value == 0) return;
+    _start(_audio[sound]!);
+  }
+
+  @override
+  void startMusic() {
+    _musicOn = true;
+    _start(_music);
+  }
+
+  @override
+  void stopMusic() {
+    _musicOn = false;
+    _music.pause();
   }
 }

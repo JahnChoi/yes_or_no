@@ -41,53 +41,105 @@ class Scoreboard extends StatelessWidget {
                 const Icon(Icons.leaderboard_rounded, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text('Scoreboard',
-                      overflow: TextOverflow.ellipsis, style: text.titleMedium),
+                  child: Text(
+                    'Scoreboard',
+                    overflow: TextOverflow.ellipsis,
+                    style: text.titleMedium,
+                  ),
                 ),
-                Text('${players.length}',
-                    style: text.bodySmall?.copyWith(color: AppColors.muted)),
+                Text(
+                  '${players.length}',
+                  style: text.bodySmall?.copyWith(color: AppColors.muted),
+                ),
                 const SizedBox(width: 4),
-                const Icon(Icons.people_alt_outlined, size: 16, color: AppColors.muted),
+                const Icon(
+                  Icons.people_alt_outlined,
+                  size: 16,
+                  color: AppColors.muted,
+                ),
               ],
             ),
             const Divider(height: 20),
             Expanded(
               child: standings.isEmpty
                   ? Center(
-                      child: Text('No players yet',
-                          style: text.bodyMedium?.copyWith(color: AppColors.muted)),
+                      child: Text(
+                        'No players yet',
+                        style: text.bodyMedium?.copyWith(
+                          color: AppColors.muted,
+                        ),
+                      ),
                     )
                   : ListView.builder(
                       itemCount: standings.length,
                       itemBuilder: (context, i) {
                         final s = standings[i];
                         final isMe = s.player.uid == myUid;
-                        final answered = s.player.answers.containsKey(game.round);
+                        // Answered this round (never which way): the name lights
+                        // up green for everyone.
+                        final answered =
+                            game.isActive &&
+                            game.roundStarted &&
+                            s.player.answers.containsKey(game.round);
                         return Padding(
                           padding: const EdgeInsets.symmetric(vertical: 5),
                           child: Row(
                             children: [
                               SizedBox(
                                 width: 32,
-                                child: Text('#${s.rank}',
-                                    style: text.bodyMedium?.copyWith(color: AppColors.muted)),
+                                child: Text(
+                                  '#${s.rank}',
+                                  style: text.bodyMedium?.copyWith(
+                                    color: AppColors.muted,
+                                  ),
+                                ),
                               ),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      isMe ? '${s.player.name} (you)' : s.player.name,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: text.bodyLarge?.copyWith(
-                                        fontWeight: isMe ? FontWeight.bold : FontWeight.normal,
+                                    AnimatedContainer(
+                                      key: ValueKey('name-${s.player.uid}'),
+                                      duration: const Duration(
+                                        milliseconds: 250,
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 1,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: answered
+                                            ? AppColors.yes.withValues(
+                                                alpha: 0.28,
+                                              )
+                                            : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        isMe
+                                            ? '${s.player.name} (you)'
+                                            : s.player.name,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: text.bodyLarge?.copyWith(
+                                          color: answered
+                                              ? AppColors.answeredText
+                                              : null,
+                                          fontWeight: isMe
+                                              ? FontWeight.bold
+                                              : FontWeight.normal,
+                                        ),
                                       ),
                                     ),
-                                    Text(
-                                      s.avgMs == null
-                                          ? 'avg —'
-                                          : 'avg ${formatSeconds(s.avgMs!)}',
-                                      style: text.bodySmall?.copyWith(color: AppColors.muted),
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 6),
+                                      child: Text(
+                                        s.avgMs == null
+                                            ? 'avg —'
+                                            : 'avg ${formatSeconds(s.avgMs!)}',
+                                        style: text.bodySmall?.copyWith(
+                                          color: AppColors.muted,
+                                        ),
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -98,17 +150,28 @@ class Scoreboard extends StatelessWidget {
                                   child: Tooltip(
                                     message: answered ? 'Answered' : 'Waiting',
                                     child: Icon(
-                                      answered ? Icons.check_circle : Icons.more_horiz,
+                                      answered
+                                          ? Icons.check_circle
+                                          : Icons.more_horiz,
                                       size: 18,
-                                      color: answered ? AppColors.yes : AppColors.muted,
+                                      color: answered
+                                          ? AppColors.yes
+                                          : AppColors.muted,
                                     ),
                                   ),
                                 ),
-                              Text('${s.score}',
-                                  style: text.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+                              Text(
+                                '${s.score}',
+                                style: text.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
                               if (onRemove != null) ...[
                                 const SizedBox(width: 4),
-                                RemovePlayerButton(player: s.player, onRemove: onRemove!),
+                                RemovePlayerButton(
+                                  player: s.player,
+                                  onRemove: onRemove!,
+                                ),
                               ],
                             ],
                           ),

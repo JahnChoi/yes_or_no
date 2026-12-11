@@ -1,17 +1,40 @@
+import 'package:flutter/foundation.dart';
+
 import 'sounds_stub.dart' if (dart.library.js_interop) 'sounds_web.dart' as platform;
 
-/// The end-of-game sounds in `web/sounds/` (made by `tool/make_sounds.py`).
-enum ResultSound { victory, defeat }
+/// Short sound effects in `web/sounds/` (made by `tool/make_sounds.py`).
+enum GameSound {
+  /// The winner, when the leaderboard appears.
+  victory,
 
-/// Plays the end-of-game sounds. On the web this uses HTML audio; elsewhere
-/// (including widget tests) it does nothing.
+  /// Everyone else, when the leaderboard appears.
+  defeat,
+
+  /// Any player locks in an answer (everyone hears it).
+  answered,
+
+  /// Any player switches their answer mid-round (everyone hears it).
+  changed,
+}
+
+/// Plays the game's sound effects and the looping round music, all scaled by
+/// one master [volume] (0 mutes everything). On the web this uses HTML audio;
+/// elsewhere (including widget tests) it is silent.
 abstract class SoundPlayer {
+  /// Master volume, 0..1, remembered on this device.
+  ValueListenable<double> get volume;
+  void setVolume(double value);
+
   /// Browsers only let a page play sound after the person has interacted
   /// with it, and iOS Safari only for audio first started during a tap.
-  /// Call this from any tap; it primes the sounds once, silently.
+  /// Call this from any tap; it primes every sound once, silently.
   void unlock();
 
-  void play(ResultSound sound);
+  void play(GameSound sound);
+
+  /// Starts the round music from the beginning, looping until [stopMusic].
+  void startMusic();
+  void stopMusic();
 }
 
 /// The app's one sound player.

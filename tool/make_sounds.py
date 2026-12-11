@@ -6,6 +6,8 @@ victory.wav  a bright rising arpeggio (C-E-G-C) that lands on a ringing chord
              with a little sparkle on top, about 1 second.
 defeat.wav   a "sad trombone": four descending brassy notes, the last one
              wobbling and fading out, about 1.7 seconds.
+answered.wav a single bright bell "ding" when any player locks in an answer.
+changed.wav  a softer, lower two-note "bloop-bloop" when a player switches.
 """
 import math
 import os
@@ -87,6 +89,27 @@ def defeat():
     write('defeat.wav', buf, 0.34)
 
 
+def marimba(t, rel):
+    e = math.exp(-t * 18)
+    return [e, 0.0, 0.0, 0.25 * math.exp(-t * 60)]
+
+
+def answered():
+    buf = [0.0] * int(0.6 * RATE)
+    note(buf, 0.0, 0.55, 1318.5, 1.0, bell(6.5), release=0.12)   # E6
+    note(buf, 0.0, 0.30, 2637.0, 0.12, bell(14), release=0.08)   # E7 shimmer
+    write('answered.wav', buf, 0.45)
+
+
+def changed():
+    buf = [0.0] * int(0.45 * RATE)
+    note(buf, 0.0, 0.16, 783.99, 1.0, marimba, release=0.05)    # G5
+    note(buf, 0.11, 0.30, 587.33, 1.0, marimba, release=0.1)    # D5
+    write('changed.wav', buf, 0.45)
+
+
 if __name__ == '__main__':
     victory()
     defeat()
+    answered()
+    changed()

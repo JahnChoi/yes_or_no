@@ -381,7 +381,7 @@ class _GameViewState extends State<_GameView> {
         onRemovePlayer: _removePlayer,
         beginEachRound: widget.beginEachRound,
         onBeginEachRoundChanged: widget.onBeginEachRoundChanged,
-        onResultSound: s.isAdmin ? null : sounds.play,
+        sounds: sounds,
       );
     }
 
@@ -401,6 +401,7 @@ class _GameViewState extends State<_GameView> {
       onBeginRound: s.isAdmin ? () => games.beginRound(widget.gameId, game.round) : null,
       beginEachRound: widget.beginEachRound,
       onBeginEachRoundChanged: widget.onBeginEachRoundChanged,
+      sounds: sounds,
     );
   }
 }
