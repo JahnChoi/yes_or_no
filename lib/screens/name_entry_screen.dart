@@ -70,7 +70,7 @@ class _NameEntryScreenState extends State<NameEntryScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Guess what the admin will pick.',
+                        "Welcome to Jahn's wingmen/wingwomen training. Help pipe.",
                         textAlign: TextAlign.center,
                         style: text.bodyLarge?.copyWith(color: AppColors.muted),
                       ),

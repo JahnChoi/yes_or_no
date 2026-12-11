@@ -5,13 +5,20 @@ import 'sounds.dart';
 SoundPlayer createSoundPlayer() => _SilentSoundPlayer();
 
 class _SilentSoundPlayer implements SoundPlayer {
-  final _volume = ValueNotifier<double>(1);
+  final _music = ValueNotifier<double>(1);
+  final _effects = ValueNotifier<double>(1);
 
   @override
-  ValueListenable<double> get volume => _volume;
+  ValueListenable<double> get musicVolume => _music;
 
   @override
-  void setVolume(double value) => _volume.value = value.clamp(0.0, 1.0);
+  void setMusicVolume(double value) => _music.value = value.clamp(0.0, 1.0);
+
+  @override
+  ValueListenable<double> get effectsVolume => _effects;
+
+  @override
+  void setEffectsVolume(double value) => _effects.value = value.clamp(0.0, 1.0);
 
   @override
   void unlock() {}

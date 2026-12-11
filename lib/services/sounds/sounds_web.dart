@@ -38,7 +38,11 @@ const _fadesOut = {
   GameSound.roundLoss: (end: 2.75, fade: 1.0),
 };
 const _musicLevel = 0.35;
-const _storageKey = 'yes_or_no.volume';
+const _musicKey = 'yes_or_no.musicVolume';
+const _effectsKey = 'yes_or_no.effectsVolume';
+
+/// Before music and effects had their own sliders, one volume set both.
+const _oldKey = 'yes_or_no.volume';
 
 /// One <audio> element and its loudness.
 ///
@@ -76,10 +80,14 @@ class _Voice {
 
 class _WebSoundPlayer implements SoundPlayer {
   _WebSoundPlayer() {
-    final saved = double.tryParse(
-      web.window.localStorage.getItem(_storageKey) ?? '',
-    );
-    if (saved != null) _volume.value = saved.clamp(0.0, 1.0);
+    double? saved(String key) {
+      final v = double.tryParse(web.window.localStorage.getItem(key) ?? '');
+      return v?.clamp(0.0, 1.0);
+    }
+
+    final old = saved(_oldKey);
+    _musicVolume.value = saved(_musicKey) ?? old ?? 0.8;
+    _effectsVolume.value = saved(_effectsKey) ?? old ?? 0.8;
     _applyVolume();
   }
 
@@ -88,7 +96,8 @@ class _WebSoundPlayer implements SoundPlayer {
   };
   final _music = _Voice('round_music.mp3', _musicLevel, loop: true);
 
-  final _volume = ValueNotifier<double>(0.8);
+  final _musicVolume = ValueNotifier<double>(0.8);
+  final _effectsVolume = ValueNotifier<double>(0.8);
   bool _musicOn = false;
 
   web.AudioContext? _ctx;
@@ -103,10 +112,12 @@ class _WebSoundPlayer implements SoundPlayer {
 
   Iterable<_Voice> get _all => [..._audio.values, _music];
 
-  /// Sets [v]'s loudness: master volume x its level x its fade share.
+  /// Sets [v]'s loudness: its slider (music or effects) x its level x its
+  /// fade share.
   /// Gain changes glide over 60 ms so slider moves and fade steps don't click.
   void _set(_Voice v, {bool instant = false}) {
-    final target = v.silent ? 0.0 : v.level * _volume.value * v.k;
+    final slider = identical(v, _music) ? _musicVolume : _effectsVolume;
+    final target = v.silent ? 0.0 : v.level * slider.value * v.k;
     final g = v.gain;
     if (g == null) {
       v.el.volume = target.clamp(0.0, 1.0);
@@ -130,13 +141,23 @@ class _WebSoundPlayer implements SoundPlayer {
   }
 
   @override
-  ValueListenable<double> get volume => _volume;
+  ValueListenable<double> get musicVolume => _musicVolume;
 
   @override
-  void setVolume(double value) {
-    _volume.value = value.clamp(0.0, 1.0);
+  void setMusicVolume(double value) =>
+      _setSlider(_musicVolume, _musicKey, value);
+
+  @override
+  ValueListenable<double> get effectsVolume => _effectsVolume;
+
+  @override
+  void setEffectsVolume(double value) =>
+      _setSlider(_effectsVolume, _effectsKey, value);
+
+  void _setSlider(ValueNotifier<double> slider, String key, double value) {
+    slider.value = value.clamp(0.0, 1.0);
     _applyVolume();
-    web.window.localStorage.setItem(_storageKey, '${_volume.value}');
+    web.window.localStorage.setItem(key, '${slider.value}');
   }
 
   /// Called on every pointer press and release: browsers allow sound only
@@ -250,7 +271,7 @@ class _WebSoundPlayer implements SoundPlayer {
 
   @override
   void play(GameSound sound) {
-    if (_volume.value == 0) return;
+    if (_effectsVolume.value == 0) return;
     final v = _audio[sound]!;
     _clipFades.remove(sound)?.cancel();
     v.k = 1;

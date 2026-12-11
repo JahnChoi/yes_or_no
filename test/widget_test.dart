@@ -1,10 +1,10 @@
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yes_or_no/models.dart';
 import 'package:yes_or_no/screens/game_screen.dart';
 import 'package:yes_or_no/screens/leaderboard_screen.dart';
 import 'package:yes_or_no/screens/name_entry_screen.dart';
+import 'package:yes_or_no/screens/waiting_screen.dart';
 import 'package:yes_or_no/services/sounds/sounds.dart';
 import 'package:yes_or_no/theme.dart';
 import 'package:yes_or_no/widgets/confetti_rain.dart';
@@ -16,13 +16,16 @@ class _FakeSounds implements SoundPlayer {
 
   final List<GameSound> played;
   final music = <String>[];
-  final _volume = ValueNotifier<double>(0.8);
+  @override
+  final ValueNotifier<double> musicVolume = ValueNotifier(0.8);
+  @override
+  final ValueNotifier<double> effectsVolume = ValueNotifier(0.8);
 
   @override
-  ValueListenable<double> get volume => _volume;
+  void setMusicVolume(double value) => musicVolume.value = value;
 
   @override
-  void setVolume(double value) => _volume.value = value;
+  void setEffectsVolume(double value) => effectsVolume.value = value;
 
   @override
   void unlock() {}
@@ -83,6 +86,8 @@ void main() {
     )));
 
     expect(find.text('Admin Login'), findsOneWidget);
+    expect(find.text("Welcome to Jahn's wingmen/wingwomen training. Help pipe."), findsOneWidget);
+    expect(find.text('Guess what the admin will pick.'), findsNothing);
     await tester.tap(find.text('Join Game'));
     await tester.pump();
     expect(find.text('Please enter your name'), findsOneWidget);
@@ -595,7 +600,7 @@ void main() {
       expect(fill('a'), Colors.transparent);
     });
 
-    testWidgets('volume slider adjusts all sound and can mute it', (tester) async {
+    testWidgets('round music and sound effects have their own labeled sliders', (tester) async {
       _desktop(tester);
       final fake = _FakeSounds();
       await tester.pumpWidget(_wrap(_gameScreen(game: open, players: const [a0], sounds: fake)));
@@ -603,14 +608,112 @@ void main() {
 
       await tester.tap(find.byTooltip('Music and sound volume'));
       await tester.pumpAndSettle();
-      await tester.drag(find.byType(Slider), const Offset(-400, 0));
-      await tester.pumpAndSettle();
-      expect(fake.volume.value, 0);
-      expect(find.byIcon(Icons.volume_off_rounded), findsWidgets);
+      expect(find.text('Round music'), findsOneWidget);
+      expect(find.text('Sound effects'), findsOneWidget);
+      expect(find.byType(Slider), findsNWidgets(2));
+      expect(find.text('80%'), findsNWidgets(2));
 
-      await tester.tap(find.byTooltip('Unmute'));
+      // Music all the way down: only the music goes quiet.
+      await tester.drag(_slider('Round music'), const Offset(-400, 0));
       await tester.pumpAndSettle();
-      expect(fake.volume.value, 0.8);
+      expect(fake.musicVolume.value, 0);
+      expect(fake.effectsVolume.value, 0.8);
+      expect(find.byIcon(Icons.music_off_rounded), findsOneWidget);
+      expect(find.text('Off'), findsOneWidget);
+      // The effects are still on, so the top-bar speaker isn't muted.
+      expect(find.byTooltip('Music and sound volume'), findsOneWidget);
+      expect(find.byIcon(Icons.volume_off_rounded), findsNothing);
+
+      // Effects down too: everything is off.
+      await tester.drag(_slider('Sound effects'), const Offset(-400, 0));
+      await tester.pumpAndSettle();
+      expect(fake.effectsVolume.value, 0);
+      expect(fake.musicVolume.value, 0);
+      expect(find.byIcon(Icons.volume_off_rounded), findsNWidgets(2)); // top bar + row
+      expect(find.text('Off'), findsNWidgets(2));
+
+      // Each mute button brings back just its own sound.
+      await tester.tap(find.byTooltip('Unmute sound effects'));
+      await tester.pumpAndSettle();
+      expect(fake.effectsVolume.value, 0.8);
+      expect(fake.musicVolume.value, 0);
+      await tester.tap(find.byTooltip('Unmute round music'));
+      await tester.pumpAndSettle();
+      expect(fake.musicVolume.value, 0.8);
+    });
+
+    testWidgets('mute buttons restore the level each slider had', (tester) async {
+      _desktop(tester);
+      final fake = _FakeSounds()
+        ..musicVolume.value = 0.35
+        ..effectsVolume.value = 0.6;
+      await tester.pumpWidget(_wrap(_gameScreen(game: open, players: const [a0], sounds: fake)));
+      await tester.tap(find.byTooltip('Music and sound volume'));
+      await tester.pumpAndSettle();
+      expect(find.text('35%'), findsOneWidget);
+      expect(find.text('60%'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Mute round music'));
+      await tester.pumpAndSettle();
+      expect(fake.musicVolume.value, 0);
+      await tester.tap(find.byTooltip('Unmute round music'));
+      await tester.pumpAndSettle();
+      expect(fake.musicVolume.value, 0.35);
+
+      await tester.tap(find.byTooltip('Mute sound effects'));
+      await tester.pumpAndSettle();
+      expect(fake.effectsVolume.value, 0);
+      expect(fake.musicVolume.value, 0.35);
+      await tester.tap(find.byTooltip('Unmute sound effects'));
+      await tester.pumpAndSettle();
+      expect(fake.effectsVolume.value, 0.6);
+    });
+
+    testWidgets('volume can be set while waiting for the admin to start a game', (tester) async {
+      _desktop(tester);
+      for (final admin in [false, true]) {
+        final fake = _FakeSounds();
+        await tester.pumpWidget(_wrap(WaitingScreen(
+          key: ValueKey(admin),
+          isAdmin: admin,
+          onStart: () async {},
+          onAdminLogin: () {},
+          onSignOut: () {},
+          sounds: fake,
+        )));
+        if (!admin) expect(find.text('Waiting for the admin to start a game…'), findsOneWidget);
+        if (admin) expect(find.text('Start Game'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Music and sound volume'));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('Round music'), findsOneWidget, reason: admin ? 'admin' : 'player');
+        expect(find.text('Sound effects'), findsOneWidget);
+
+        await tester.drag(_slider('Round music'), const Offset(-400, 0));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(fake.musicVolume.value, 0);
+        expect(fake.effectsVolume.value, 0.8);
+        await tester.pumpWidget(Container());
+      }
+
+      // Without a sound player there is no volume control (nothing to set).
+      await tester.pumpWidget(_wrap(WaitingScreen(
+        isAdmin: false,
+        onStart: () async {},
+        onAdminLogin: () {},
+        onSignOut: () {},
+      )));
+      expect(find.byTooltip('Music and sound volume'), findsNothing);
+      expect(find.byTooltip('Leave'), findsOneWidget);
     });
   });
 }
+
+/// The slider in the volume menu row labeled [label].
+Finder _slider(String label) => find.descendant(
+      of: find.ancestor(
+        of: find.text(label),
+        matching: find.byWidgetPredicate((w) => w.runtimeType.toString() == '_VolumeRow'),
+      ),
+      matching: find.byType(Slider),
+    );

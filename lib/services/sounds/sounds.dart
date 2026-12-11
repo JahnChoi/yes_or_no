@@ -28,13 +28,18 @@ enum GameSound {
   roundLoss,
 }
 
-/// Plays the game's sound effects and the looping round music, all scaled by
-/// one master [volume] (0 mutes everything). On the web this uses HTML audio;
-/// elsewhere (including widget tests) it is silent.
+/// Plays the game's sound effects and the looping round music. The music and
+/// the effects each have their own volume (0 mutes them). On the web this uses
+/// HTML audio; elsewhere (including widget tests) it is silent.
 abstract class SoundPlayer {
-  /// Master volume, 0..1, remembered on this device.
-  ValueListenable<double> get volume;
-  void setVolume(double value);
+  /// Round music volume, 0..1, remembered on this device.
+  ValueListenable<double> get musicVolume;
+  void setMusicVolume(double value);
+
+  /// Volume of every other sound (dings, cheers, gasps, victory and defeat),
+  /// 0..1, remembered on this device.
+  ValueListenable<double> get effectsVolume;
+  void setEffectsVolume(double value);
 
   /// Browsers only let a page play sound after the person has interacted
   /// with it, and iOS Safari only for audio first started during a tap.

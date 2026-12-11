@@ -7,12 +7,11 @@ import 'models.dart';
 import 'screens/game_screen.dart';
 import 'screens/leaderboard_screen.dart';
 import 'screens/name_entry_screen.dart';
+import 'screens/waiting_screen.dart';
 import 'services/auth_service.dart';
 import 'services/game_service.dart';
 import 'services/sounds/sounds.dart';
 import 'theme.dart';
-import 'widgets/admin_badge.dart';
-import 'widgets/begin_mode_switch.dart';
 import 'widgets/remove_player_button.dart';
 
 class YesOrNoApp extends StatelessWidget {
@@ -259,13 +258,14 @@ class _GameSessionState extends State<GameSession> {
         if (snap.connectionState == ConnectionState.waiting) return const _Loading();
         final id = snap.data;
         if (id == null) {
-          return _NoGameScreen(
+          return WaitingScreen(
             isAdmin: widget.isAdmin,
             onStart: widget.games.startGame,
             onAdminLogin: widget.onAdminLogin,
             onSignOut: widget.onSignOut,
             beginEachRound: _beginEachRound,
             onBeginEachRoundChanged: _setBeginEachRound,
+            sounds: sounds,
           );
         }
         return _GameView(
@@ -362,13 +362,14 @@ class _GameViewState extends State<_GameView> {
     if (!_loaded) return const _Loading();
     final game = _game;
     if (game == null) {
-      return _NoGameScreen(
+      return WaitingScreen(
         isAdmin: s.isAdmin,
         onStart: games.startGame,
         onAdminLogin: s.onAdminLogin,
         onSignOut: _leave,
         beginEachRound: widget.beginEachRound,
         onBeginEachRoundChanged: widget.onBeginEachRoundChanged,
+        sounds: sounds,
       );
     }
 
@@ -422,98 +423,6 @@ Future<bool> _confirmLeave(BuildContext context) async {
     ),
   );
   return ok ?? false;
-}
-
-class _NoGameScreen extends StatefulWidget {
-  const _NoGameScreen({
-    required this.isAdmin,
-    required this.onStart,
-    required this.onAdminLogin,
-    required this.onSignOut,
-    this.beginEachRound = false,
-    this.onBeginEachRoundChanged,
-  });
-
-  final bool isAdmin;
-  final Future<void> Function() onStart;
-  final VoidCallback onAdminLogin;
-  final VoidCallback onSignOut;
-  final bool beginEachRound;
-  final ValueChanged<bool>? onBeginEachRoundChanged;
-
-  @override
-  State<_NoGameScreen> createState() => _NoGameScreenState();
-}
-
-class _NoGameScreenState extends State<_NoGameScreen> {
-  bool _busy = false;
-
-  Future<void> _start() async {
-    setState(() => _busy = true);
-    try {
-      await widget.onStart();
-    } catch (e) {
-      showMessage('Could not start the game: $e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    return Scaffold(
-      body: SafeArea(
-        child: Stack(
-          children: [
-            Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (widget.isAdmin) ...[
-                    const AdminBadge(),
-                    const SizedBox(height: 24),
-                    BeginModeSwitch(
-                      value: widget.beginEachRound,
-                      onChanged: widget.onBeginEachRoundChanged,
-                    ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      height: 56,
-                      child: FilledButton.icon(
-                        onPressed: _busy ? null : _start,
-                        icon: const Icon(Icons.play_arrow_rounded),
-                        label: const Text('Start Game', style: TextStyle(fontSize: 20)),
-                      ),
-                    ),
-                  ] else ...[
-                    const CircularProgressIndicator(),
-                    const SizedBox(height: 24),
-                    Text('Waiting for the admin to start a game…', style: text.titleMedium),
-                  ],
-                ],
-              ),
-            ),
-            Positioned(
-              top: 8,
-              right: 8,
-              child: IconButton(
-                tooltip: widget.isAdmin ? 'Sign out' : 'Leave',
-                onPressed: widget.onSignOut,
-                icon: const Icon(Icons.logout_rounded),
-              ),
-            ),
-            if (!widget.isAdmin)
-              Positioned(
-                right: 8,
-                bottom: 8,
-                child: AdminLoginButton(onPressed: widget.onAdminLogin),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _Message extends StatelessWidget {
