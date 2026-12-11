@@ -4,6 +4,7 @@ import 'package:yes_or_no/models.dart';
 import 'package:yes_or_no/screens/game_screen.dart';
 import 'package:yes_or_no/screens/leaderboard_screen.dart';
 import 'package:yes_or_no/screens/name_entry_screen.dart';
+import 'package:yes_or_no/services/sounds/sounds.dart';
 import 'package:yes_or_no/theme.dart';
 import 'package:yes_or_no/widgets/confetti_rain.dart';
 
@@ -303,15 +304,22 @@ void main() {
       Player(uid: 'lose', name: 'Alex', answers: {1: Answer.no, 2: Answer.no}, times: {1: 500, 2: 500}),
     ];
 
-    Widget board({required String me, bool admin = false, List<Player> list = players}) =>
+    Widget board({
+      required String me,
+      bool admin = false,
+      List<Player> list = players,
+      Game game = ended,
+      List<ResultSound>? heard,
+    }) =>
         _wrap(LeaderboardScreen(
           key: const ValueKey('board'),
-          game: ended,
+          game: game,
           players: list,
           myUid: me,
           isAdmin: admin,
           onNewGame: () async {},
           onSignOut: () {},
+          onResultSound: heard?.add,
         ));
 
     testWidgets('winner gets confetti and congratulations; it rains then stops', (tester) async {
@@ -374,6 +382,46 @@ void main() {
         Player(uid: 'win', name: 'Sam', answers: {1: Answer.no}),
       ]));
       expect(find.textContaining('Congratulations'), findsNothing);
+    });
+
+    testWidgets('winner hears the victory sound, others the defeat sound, once', (tester) async {
+      _desktop(tester);
+      final won = <ResultSound>[], lost = <ResultSound>[];
+      await tester.pumpWidget(board(me: 'win', heard: won));
+      await tester.pumpWidget(board(me: 'win', heard: won)); // a rebuild doesn't replay
+      await tester.pumpAndSettle();
+      expect(won, [ResultSound.victory]);
+
+      await tester.pumpWidget(Container());
+      await tester.pumpWidget(board(me: 'lose', heard: lost));
+      await tester.pumpAndSettle();
+      expect(lost, [ResultSound.defeat]);
+    });
+
+    testWidgets('sound waits for the player list, then plays once', (tester) async {
+      _desktop(tester);
+      final heard = <ResultSound>[];
+      await tester.pumpWidget(board(me: 'lose', list: const [], heard: heard));
+      expect(heard, isEmpty);
+      await tester.pumpWidget(board(me: 'lose', heard: heard));
+      await tester.pumpWidget(board(me: 'lose', heard: heard));
+      expect(heard, [ResultSound.defeat]);
+    });
+
+    testWidgets('no sound for the admin, a removed player, or a game with no rounds',
+        (tester) async {
+      _desktop(tester);
+      final heard = <ResultSound>[];
+      await tester.pumpWidget(board(me: 'admin', admin: true, heard: heard));
+      await tester.pumpWidget(Container());
+      await tester.pumpWidget(board(me: 'gone', heard: heard));
+      await tester.pumpWidget(Container());
+      await tester.pumpWidget(board(
+        me: 'win',
+        heard: heard,
+        game: const Game(id: 'g', round: 1, isActive: false, results: {}),
+      ));
+      expect(heard, isEmpty);
     });
   });
 }

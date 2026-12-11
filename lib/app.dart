@@ -9,6 +9,7 @@ import 'screens/leaderboard_screen.dart';
 import 'screens/name_entry_screen.dart';
 import 'services/auth_service.dart';
 import 'services/game_service.dart';
+import 'services/sounds/sounds.dart';
 import 'theme.dart';
 import 'widgets/admin_badge.dart';
 import 'widgets/begin_mode_switch.dart';
@@ -26,6 +27,12 @@ class YesOrNoApp extends StatelessWidget {
       darkTheme: buildDarkTheme(),
       themeMode: ThemeMode.dark,
       scaffoldMessengerKey: scaffoldMessengerKey,
+      // Any tap primes the end-of-game sounds so browsers allow them later.
+      builder: (context, child) => Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) => sounds.unlock(),
+        child: child,
+      ),
       home: AuthGate(auth: AuthService(), games: GameService()),
     );
   }
@@ -374,6 +381,7 @@ class _GameViewState extends State<_GameView> {
         onRemovePlayer: _removePlayer,
         beginEachRound: widget.beginEachRound,
         onBeginEachRoundChanged: widget.onBeginEachRoundChanged,
+        onResultSound: s.isAdmin ? null : sounds.play,
       );
     }
 

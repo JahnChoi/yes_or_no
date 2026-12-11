@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
+import '../services/sounds/sounds.dart';
 import '../theme.dart';
 import '../widgets/admin_badge.dart';
 import '../widgets/begin_mode_switch.dart';
@@ -19,6 +20,7 @@ class LeaderboardScreen extends StatefulWidget {
     this.onRemovePlayer,
     this.beginEachRound = false,
     this.onBeginEachRoundChanged,
+    this.onResultSound,
   });
 
   final Game game;
@@ -35,6 +37,10 @@ class LeaderboardScreen extends StatefulWidget {
   final bool beginEachRound;
   final ValueChanged<bool>? onBeginEachRoundChanged;
 
+  /// Players only: plays the victory sound for the winner and the defeat
+  /// sound for everyone else, once, when their result is known.
+  final void Function(ResultSound)? onResultSound;
+
   @override
   State<LeaderboardScreen> createState() => _LeaderboardScreenState();
 }
@@ -46,19 +52,31 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   /// leaderboard (players can arrive a moment after the game ends, so this
   /// is checked again on every update).
   bool _celebrate = false;
+  bool _soundPlayed = false;
 
   @override
   void initState() {
     super.initState();
-    _celebrate = _myWin(standingsFor(widget.game, widget.players)) != null;
+    _react();
   }
 
   @override
   void didUpdateWidget(LeaderboardScreen old) {
     super.didUpdateWidget(old);
-    if (!_celebrate && _myWin(standingsFor(widget.game, widget.players)) != null) {
-      _celebrate = true;
-    }
+    _react();
+  }
+
+  /// Starts the confetti and plays the result sound, each once, as soon as
+  /// this player's place on the leaderboard is known.
+  void _react() {
+    final standings = standingsFor(widget.game, widget.players);
+    if (_myWin(standings) != null) _celebrate = true;
+    final play = widget.onResultSound;
+    if (_soundPlayed || play == null || widget.isAdmin) return;
+    if (widget.game.roundsPlayed == 0) return;
+    if (!standings.any((s) => s.player.uid == widget.myUid)) return;
+    _soundPlayed = true;
+    play(_celebrate ? ResultSound.victory : ResultSound.defeat);
   }
 
   /// This player's standing if they finished first with at least one correct
