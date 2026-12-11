@@ -86,7 +86,7 @@ void main() {
     )));
 
     expect(find.text('Admin Login'), findsOneWidget);
-    expect(find.text("Welcome to Jahn's wingmen/wingwomen training. Help pipe."), findsOneWidget);
+    expect(find.text("Welcome to Jahn's wingmen/wingwomen training.\nHelp pipe."), findsOneWidget);
     expect(find.text('Guess what the admin will pick.'), findsNothing);
     await tester.tap(find.text('Join Game'));
     await tester.pump();
