@@ -33,6 +33,14 @@ void main() {
       playerRecord(game, standings.firstWhere((s) => s.player.uid == uid), standings,
           startedAt: 'start', endedAt: 'end');
 
+  test('late joiner is scored only on rounds since joining; missed ones still count', () {
+    final cyStanding = standings.firstWhere((s) => s.player.uid == 'c');
+    expect(cyStanding.rounds.map((r) => r.round), [3]);
+    expect(cyStanding.unanswered, 1);
+    final bo = standings.firstWhere((s) => s.player.uid == 'b');
+    expect(bo.rounds.length, 3);
+  });
+
   test('game record: answers, winners and standings in leaderboard order', () {
     final r = gameRecord(game, standings, startedAt: 'start', endedAt: 'end');
     expect(r['gameId'], 'g1');

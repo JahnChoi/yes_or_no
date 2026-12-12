@@ -140,7 +140,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                         _WinnerBanner(
                           name: win.player.name,
                           score: win.score,
-                          rounds: widget.game.roundsPlayed,
+                          rounds: win.rounds.length,
                           tied: tied,
                           animate: !reduceMotion,
                         ),
@@ -189,7 +189,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                                             crossAxisAlignment: CrossAxisAlignment.end,
                                             children: [
                                               Text(
-                                                '${s.score} / ${widget.game.roundsPlayed}',
+                                                '${s.score} / ${s.rounds.length}',
                                                 style: text.titleMedium
                                                     ?.copyWith(fontWeight: FontWeight.bold),
                                               ),
