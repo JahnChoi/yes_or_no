@@ -126,7 +126,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                     children: [
                       if (widget.isAdmin) const Center(child: AdminBadge()),
                       const SizedBox(height: 12),
-                      Text('Game Over',
+                      Text('Swipes Over',
                           textAlign: TextAlign.center,
                           style: text.displayMedium?.copyWith(fontWeight: FontWeight.w900)),
                       const SizedBox(height: 8),
